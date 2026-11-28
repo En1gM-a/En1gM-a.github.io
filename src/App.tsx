@@ -29,7 +29,7 @@ function ScrollProgress() {
 }
 
 export default function App() {
-  const { stage, skipped, skip, replay } = useIntro()
+  const { stage, run, skipped, skip, replay } = useIntro()
   const online = stage >= STAGE.done
   const reduce = useReducedMotion()
   const [falling, setFalling] = useState(false)
@@ -64,7 +64,7 @@ export default function App() {
       <Nav visible={online} />
 
       <main id="main">
-        <Hero stage={stage} skipped={skipped} onSkip={skip} />
+        <Hero stage={stage} run={run} skipped={skipped} onSkip={skip} />
         <div inert={!online}>
           <About />
           <Skills />

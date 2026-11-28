@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react"
-import { AnimatePresence, motion, type Variants, useIsPresent, useReducedMotion, useScroll, useTransform } from "motion/react"
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from "motion/react"
+import { animate, createScope, createTimeline, stagger } from "animejs"
 import { BigBang } from "./BigBang"
 import { Plasma } from "./Plasma"
 import { makeClumps } from "./cosmos"
 import { ParticlePortrait } from "./ParticlePortrait"
 import { ArrowDown } from "./icons"
 import { BANG_AT, STAGE } from "../hooks/useIntro"
-import { filmUrl } from "../boot"
+import { filmUrl, filmVideo } from "../boot"
 import { useScramble } from "../hooks/useScramble"
+import { mountFilmStage, type FilmStage } from "../three/filmStage"
 import { profile } from "../data/content"
 
 const NAME = "KARL'S"
@@ -28,7 +30,7 @@ const LOG: [number, string, string][] = [
 // Cosmic time and temperature as the intro plays, by seconds after the bang: [s, log10 seconds, log10 kelvin].
 // The Planck epoch, inflation, the fog clearing (380 000 years), the first galaxies (a billion years), today
 const CLOCK: [number, number, number][] = [
-  [-1.15, -43, 32],
+  [-0.9, -43, 32],
   [0, -36, 28],
   [0.3, -32, 27],
   [0.9, 13.08, 3.48],
@@ -66,6 +68,7 @@ function formatTemp(logK: number) {
 
 function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
   const banged = stage >= STAGE.bang
+  const rootRef = useRef<HTMLDivElement>(null)
   // Where the first stars will ignite: the shader clears the fog there, the particles light the stars
   const [clumps] = useState(() => makeClumps(window.innerWidth, window.innerHeight))
   // Taken once: a film that finished loading mid-intro would otherwise cut in at the next stage
@@ -77,6 +80,24 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
   const bangedAt = useRef(0)
   useEffect(() => {
     if (banged && !bangedAt.current) bangedAt.current = performance.now()
+  }, [banged])
+
+  // Optical shockwave flash when inflation fires (subtle ring pulse synchronized to the bang beat)
+  useEffect(() => {
+    if (!banged || !rootRef.current) return
+    const scope = createScope({
+      root: rootRef,
+      mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" },
+    }).add((self) => {
+      if (self?.matches.reduce) return
+      animate("[data-bang-ring]", {
+        scale: [0.25, 2.4],
+        opacity: [0.85, 0],
+        duration: 850,
+        ease: "outExpo",
+      })
+    })
+    return () => scope.revert()
   }, [banged])
 
   // The cosmic clock, written straight to the page, so it costs no renders
@@ -103,12 +124,13 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
 
   return (
     <motion.div
+      ref={rootRef}
       className="fixed inset-0 z-40 flex items-center justify-center"
       onPointerDown={onSkip}
-      // Fades away as the page arrives (or on skip) instead of vanishing in one frame
-      exit={{ opacity: 0, transition: { duration: 0.6, ease: [0.16, 1, 0.3, 1] } }}
+      // Fades away smoothly as the shockwave portal parts into the hero
+      exit={{ opacity: 0, y: 10, transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] } }}
     >
-      {/* Drawn live if the film could not load (the film plays in a layer of its own, IntroFilm) */}
+      {/* Drawn live if the film could not load (the film plays in its own Three.js cinema stage, IntroFilm) */}
       {!film && (
         <>
           <Plasma bang={banged} clumps={clumps} />
@@ -116,18 +138,25 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
         </>
       )}
 
+      {/* Subtle radial inflation pulse synchronized to the Big Bang bloom */}
+      <span
+        aria-hidden
+        data-bang-ring
+        className="pointer-events-none absolute top-1/2 left-1/2 size-44 -translate-x-1/2 -translate-y-1/2 rounded-full border border-cyan/55 opacity-0 shadow-[0_0_60px_14px_rgba(103,232,249,0.28),inset_0_0_40px_6px_rgba(167,139,250,0.3)]"
+      />
+
       {/* The singularity: a violet point of light gathering calmly, then blooming into the glow that fills everything (the film has its own) */}
       {!film && (
-      <motion.span
-        aria-hidden
-        className="absolute top-1/2 left-1/2 -mt-[5px] -ml-[5px] size-[10px] rounded-full bg-white shadow-[0_0_12px_4px_rgba(214,196,255,0.9),0_0_48px_16px_rgba(150,110,255,0.45),0_0_110px_36px_rgba(110,70,220,0.25)]"
-        initial={{ scale: 0, opacity: 0 }}
-        animate={
-          banged
-            ? { scale: 4, opacity: 0, transition: { duration: 0.22, ease: "easeIn" } }
-            : { scale: [0, 0.7, 1, 1.3], opacity: [0, 0.75, 0.9, 1], transition: { duration: 1.15, times: [0, 0.35, 0.7, 1], ease: "easeInOut" } }
-        }
-      />
+        <motion.span
+          aria-hidden
+          className="absolute top-1/2 left-1/2 -mt-[5px] -ml-[5px] size-[10px] rounded-full bg-white shadow-[0_0_12px_4px_rgba(214,196,255,0.9),0_0_48px_16px_rgba(150,110,255,0.45),0_0_110px_36px_rgba(110,70,220,0.25)]"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={
+            banged
+              ? { scale: 4, opacity: 0, transition: { duration: 0.22, ease: "easeIn" } }
+              : { scale: [0, 0.7, 1, 1.3], opacity: [0, 0.75, 0.9, 1], transition: { duration: 1.05, times: [0, 0.35, 0.7, 1], ease: "easeInOut" } }
+          }
+        />
       )}
 
       {stage < STAGE.decrypt && (
@@ -160,9 +189,9 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
           <motion.li
             key={k}
             className="flex gap-3"
-            initial={{ opacity: 0, x: -8 }}
+            initial={{ opacity: 0, x: -10 }}
             animate={stage >= at ? { opacity: 1, x: 0 } : undefined}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
           >
             <span className="w-28 shrink-0 whitespace-nowrap text-faint">{k}</span>
             <span className={v === "granted" ? "text-signal" : "text-cyan"}>{v}</span>
@@ -181,46 +210,114 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
   )
 }
 
-// Played out, the film recedes into the site's own sky as the page arrives: it keeps drifting forward at a
-// steady rate, like the camera in it, while it dims and fades, accelerating away as it leaves. Its young
-// galaxies stay behind the page for the first seconds. Skipped before the title shows, it gets out of the way
-const filmOut: Variants = {
-  out: (skipped: boolean) =>
-    skipped
-      ? { opacity: 0, transition: { duration: 0.4 } }
-      : { opacity: 0, scale: 1.08, filter: "brightness(0.5)", transition: { duration: 3, ease: "easeIn", scale: { duration: 3, ease: "linear" } } },
-}
-
-/** The Big Bang film (Veo 3.1 in Google Flow, after NASA's visualisation), in its own layer so it can outlast the intro */
-function IntroFilm() {
-  // Taken once, as the stage does, so the two always agree on whether there is a film
+/**
+ * The Big Bang film rendered on a Three.js cinema stage (CAS sharpening, debanding, 3D starlight)
+ * and choreographed with anime.js v4. At STAGE.settle a radial shockwave portal tears open from
+ * the center to hand off directly into the 3D GalaxyBackground and ParticlePortrait.
+ */
+function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean; onDone: () => void }) {
   const [film] = useState(() => filmUrl)
-  const ref = useRef<HTMLVideoElement>(null)
-  // Leaving, it slows as it fades, so it is still moving when the fade ends instead of stopping on its last frame
-  const present = useIsPresent()
+  const reduce = useReducedMotion()
+  const hostRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<FilmStage | null>(null)
+  const scopeRef = useRef<ReturnType<typeof createScope> | null>(null)
+  const onDoneRef = useRef(onDone)
+  onDoneRef.current = onDone
+  const [fallback, setFallback] = useState(false)
+  const dissolved = useRef(false)
+
+  // Mount Three.js cinema film stage and one persistent anime.js scope per intro run
   useEffect(() => {
-    if (!present && ref.current) ref.current.playbackRate = 0.65
-  }, [present])
+    if (!film || !hostRef.current) return
+    const s = mountFilmStage(hostRef.current, film, "intro", {
+      reduce: !!reduce,
+      video: filmVideo,
+      // Starts fully opaque at zoom 1.04 so #boot's violet dot & BlackHole's singularity hand off with zero dip
+      initial: { opacity: 1, zoom: 1.04, particles: 0.35 },
+    })
+    if (!s) {
+      setFallback(true)
+      return
+    }
+    stageRef.current = s
+    const scope = createScope({ root: hostRef }).add(() => {
+      animate(s.params, { zoom: 1, particles: 0.55, duration: 950, ease: "outQuad" })
+    })
+    scopeRef.current = scope
+    return () => {
+      scope.revert()
+      scopeRef.current = null
+      s.dispose()
+      stageRef.current = null
+    }
+  }, [film, reduce])
+
+  // Synchronize optical energy pulses & the shockwave portal dissolve via the single persistent scope
+  useEffect(() => {
+    const s = stageRef.current
+    const scope = scopeRef.current
+    if (!s || !scope) {
+      if (fallback && stage >= STAGE.settle) {
+        const id = window.setTimeout(() => onDoneRef.current(), skipped ? 300 : 1000)
+        return () => window.clearTimeout(id)
+      }
+      return
+    }
+    scope.add(() => {
+      if (stage === STAGE.bang) {
+        createTimeline()
+          .add(s.params, { chroma: 0.85, zoom: 1.045, particles: 0.92, duration: 220, ease: "outQuad" }, 0)
+          .add(s.params, { chroma: 0.1, zoom: 1.01, duration: 760, ease: "outExpo" }, 220)
+      } else if (stage === STAGE.decrypt) {
+        createTimeline()
+          .add(s.params, { chroma: 0.52, duration: 150, ease: "outQuad" }, 0)
+          .add(s.params, { chroma: 0.08, duration: 520, ease: "outExpo" }, 150)
+      } else if (stage >= STAGE.settle && !dissolved.current) {
+        dissolved.current = true
+        if (skipped) {
+          animate(s.params, {
+            dissolve: 1,
+            wave: 1.55,
+            opacity: 0,
+            duration: 340,
+            ease: "outQuad",
+            onComplete: () => onDoneRef.current(),
+          })
+        } else {
+          // ATMOS-style radial-blur + Perlin match-cut melts the Veo spiral galaxy directly into the live 3D GalaxyBackground
+          const tl = createTimeline({ onComplete: () => onDoneRef.current() })
+          tl.add(s.params, { dissolve: 1, duration: 1550, ease: "inOutCubic" }, 0)
+            .add(s.params, { wave: 1.45, duration: 1550, ease: "inOutCubic" }, 0)
+            .add(s.params, { zoom: 1.12, duration: 1550, ease: "inOutQuad" }, 0)
+            .add(s.params, { chroma: 0.55, duration: 360, ease: "outQuad" }, 0)
+            .add(s.params, { chroma: 0, duration: 1190, ease: "outExpo" }, 360)
+            .add(s.params, { particles: 0, duration: 1250, ease: "inCubic" }, 160)
+            .add(s.video, { playbackRate: 0.55, duration: 1300, ease: "outQuad" }, 0)
+        }
+      }
+    })
+  }, [stage, skipped, fallback])
+
   if (!film) return null
+
+  // Part of the hero rather than fixed, so scrolling away takes it with the hero instead of covering About
   return (
-    <motion.video
-      ref={ref}
-      src={film}
-      autoPlay
-      muted
-      playsInline
-      aria-hidden
-      variants={filmOut}
-      exit="out"
-      style={{ filter: "brightness(0.85)" }}
-      // Over the intro's vignette; under its chrome, the title and the portrait. Part of the hero rather than fixed,
-      // so scrolling on while it still fades takes it away with the hero instead of leaving it over About
-      className="pointer-events-none absolute inset-0 z-[31] h-full w-full object-cover"
-    />
+    <div ref={hostRef} aria-hidden className="pointer-events-none absolute inset-0 z-[31] overflow-hidden">
+      {fallback && (
+        <video
+          src={film}
+          autoPlay
+          muted
+          playsInline
+          className="h-full w-full object-cover transition-opacity duration-700"
+          style={{ opacity: stage >= STAGE.settle ? 0 : 1 }}
+        />
+      )}
+    </div>
   )
 }
 
-export function Hero({ stage, skipped, onSkip }: { stage: number; skipped: boolean; onSkip: () => void }) {
+export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?: number; skipped: boolean; onSkip: () => void }) {
   const ref = useRef<HTMLElement>(null)
   const reduce = useReducedMotion()
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] })
@@ -228,9 +325,33 @@ export function Hero({ stage, skipped, onSkip }: { stage: number; skipped: boole
   const opacity = useTransform(scrollYProgress, [0, 0.75], [1, 0])
   const online = stage >= STAGE.done
   const settled = stage >= STAGE.settle
-  const text = useScramble(NAME, WORD, stage >= STAGE.decrypt, 950)
+  const text = useScramble(NAME, WORD, stage >= STAGE.decrypt, 900)
   const shown = settled ? WORD : text
   const [blip, setBlip] = useState(false)
+  const [doneRun, setDoneRun] = useState(-1)
+  const showFilm = stage >= STAGE.spark && doneRun !== run
+
+  // Choreographed arrival of Hero subtitle, CTAs, and top HUD via anime.js v4 when the shockwave settles
+  useEffect(() => {
+    if (!online || !ref.current) return
+    const scope = createScope({
+      root: ref,
+      mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" },
+    }).add((self) => {
+      if (self?.matches.reduce) {
+        animate("[data-hero-in]", { opacity: 1, y: 0, duration: 0 })
+        return
+      }
+      animate("[data-hero-in]", {
+        opacity: [0, 1],
+        y: [18, 0],
+        duration: 720,
+        delay: stagger(80),
+        ease: "outExpo",
+      })
+    })
+    return () => scope.revert()
+  }, [online, run])
 
   // An occasional signal glitch on the title once the hero is live
   useEffect(() => {
@@ -261,13 +382,13 @@ export function Hero({ stage, skipped, onSkip }: { stage: number; skipped: boole
             aria-hidden
             className="vignette fixed inset-0 z-30"
             exit={{ opacity: 0 }}
-            transition={{ duration: 1.1, ease: "easeOut" }}
+            transition={{ duration: 0.9, ease: "easeOut" }}
           />
         )}
       </AnimatePresence>
 
-      <AnimatePresence>{stage >= STAGE.spark && stage < STAGE.settle && <IntroStage key="intro" stage={stage} onSkip={onSkip} />}</AnimatePresence>
-      <AnimatePresence custom={skipped}>{stage >= STAGE.spark && stage < STAGE.settle && <IntroFilm key="film" />}</AnimatePresence>
+      <AnimatePresence>{stage >= STAGE.spark && stage < STAGE.settle && <IntroStage key={`intro-${run}`} stage={stage} onSkip={onSkip} />}</AnimatePresence>
+      {showFilm && <IntroFilm key={`film-${run}`} stage={stage} skipped={skipped} onDone={() => setDoneRun(run)} />}
 
       <div aria-hidden className="grid-overlay absolute inset-0 opacity-60" />
       <div
@@ -290,70 +411,64 @@ export function Hero({ stage, skipped, onSkip }: { stage: number; skipped: boole
           transition={{ type: "spring", bounce: 0.18, visualDuration: 0.85 }}
           className="flex flex-col"
         >
-        {stage >= STAGE.decrypt && (
-          <motion.div
-            className="display hero-word grid whitespace-nowrap"
-            aria-hidden
-            initial={skipped ? { opacity: 0, y: 40 } : false}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ type: "spring", bounce: 0.18, visualDuration: 0.85 }}
-          >
-            {/* The box is always PORTFOLIO-wide and the text grows left to right, so decrypting never shifts layout */}
-            <span className="invisible col-start-1 row-start-1">{WORD}</span>
-            {/* inline-size containment: wide scramble glyphs can't grow the box past PORTFOLIO */}
-            <span
-              className="silver glitch col-start-1 row-start-1 [contain:inline-size]"
-              data-text={shown}
-              data-glitch={glitching ? "on" : "off"}
+          {stage >= STAGE.decrypt && (
+            <motion.div
+              className="display hero-word grid whitespace-nowrap"
+              aria-hidden
+              initial={skipped ? { opacity: 0, y: 40 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: "spring", bounce: 0.18, visualDuration: 0.85 }}
             >
-              {shown}
-            </span>
-          </motion.div>
-        )}
-
-        {settled && (
-          <motion.div
-            className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 sm:mt-5"
-            initial={{ opacity: 0, y: 14 }}
-            animate={online ? { opacity: 1, y: 0 } : undefined}
-            transition={{ duration: 0.6, ease: "easeOut" }}
-          >
-            <div>
-              <p className="text-xl leading-tight sm:text-3xl">
-                <span className="font-bold">Full Stack</span>{" "}
-                <span className="font-light text-dim italic">Developer</span>
-              </p>
-              <p className="label mt-2">
-                {profile.education} <span className="text-cyan">//</span> Systems online
-              </p>
-            </div>
-
-            <div className="pointer-events-auto flex items-center gap-3">
-              <a
-                href="#about"
-                aria-label="Scroll to About"
-                className="grid size-11 place-items-center rounded-full border border-line text-dim transition-colors hover:border-cyan/50 hover:text-ink"
+              {/* The box is always PORTFOLIO-wide and the text grows left to right, so decrypting never shifts layout */}
+              <span className="invisible col-start-1 row-start-1">{WORD}</span>
+              {/* inline-size containment: wide scramble glyphs can't grow the box past PORTFOLIO */}
+              <span
+                className="silver glitch col-start-1 row-start-1 [contain:inline-size]"
+                data-text={shown}
+                data-glitch={glitching ? "on" : "off"}
               >
-                <ArrowDown width={16} height={16} />
-              </a>
-              <a
-                href="#contact"
-                className="flex h-11 items-center rounded-full border border-line px-6 text-sm italic transition-colors hover:border-cyan/50 hover:bg-white/5"
-              >
-                Contact
-              </a>
+                {shown}
+              </span>
+            </motion.div>
+          )}
+
+          {settled && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 sm:mt-5">
+              <div data-hero-in style={{ opacity: online ? undefined : 0 }}>
+                <p className="text-xl leading-tight sm:text-3xl">
+                  <span className="font-bold">Full Stack</span>{" "}
+                  <span className="font-light text-dim italic">Developer</span>
+                </p>
+                <p className="label mt-2">
+                  {profile.education} <span className="text-cyan">//</span> Systems online
+                </p>
+              </div>
+
+              <div data-hero-in style={{ opacity: online ? undefined : 0 }} className="pointer-events-auto flex items-center gap-3">
+                <a
+                  href="#about"
+                  aria-label="Scroll to About"
+                  className="grid size-11 place-items-center rounded-full border border-line text-dim transition-colors hover:border-cyan/50 hover:text-ink"
+                >
+                  <ArrowDown width={16} height={16} />
+                </a>
+                <a
+                  href="#contact"
+                  className="flex h-11 items-center rounded-full border border-line px-6 text-sm italic transition-colors hover:border-cyan/50 hover:bg-white/5"
+                >
+                  Contact
+                </a>
+              </div>
             </div>
-          </motion.div>
-        )}
+          )}
         </motion.div>
       </motion.div>
 
-      <motion.div
+      <div
         aria-hidden
+        data-hero-in
+        style={{ opacity: online ? undefined : 0 }}
         className="label gutter absolute top-24 right-0 left-0 z-10 hidden justify-between md:flex"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: online ? 1 : 0 }}
-        transition={{ duration: 0.8, delay: online ? 0.2 : 0 }}
       >
         <span>
           Crew ID <span className="text-ink">KAB-0001</span>
@@ -361,7 +476,7 @@ export function Hero({ stage, skipped, onSkip }: { stage: number; skipped: boole
         <span className="flex items-center gap-2">
           <span className="size-1.5 rounded-full bg-signal" /> Uplink secure
         </span>
-      </motion.div>
+      </div>
     </section>
   )
 }

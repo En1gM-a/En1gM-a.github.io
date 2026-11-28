@@ -32,6 +32,35 @@ const SUIT_WAIT = 3500
 
 /** The intro film as a local blob URL once loaded; empty if it could not load (the intro then draws it live) */
 export let filmUrl = ""
+/** Pre-decoded video element primed during the loader so Frame 0 paints on the very first intro frame */
+export let filmVideo: HTMLVideoElement | null = null
+
+/** Wait until a video element has decoded its first frame (or time out gracefully) */
+export function primeVideo(url: string, timeoutMs = 2500): Promise<HTMLVideoElement | null> {
+  return new Promise((resolve) => {
+    const v = document.createElement("video")
+    v.src = url
+    v.muted = true
+    v.playsInline = true
+    v.preload = "auto"
+    v.crossOrigin = "anonymous"
+    let settled = false
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      v.removeEventListener("loadeddata", onData)
+      v.removeEventListener("error", onErr)
+      resolve(ok ? v : null)
+    }
+    const onData = () => done(true)
+    const onErr = () => done(false)
+    const timer = window.setTimeout(() => done(v.readyState >= 2), timeoutMs)
+    v.addEventListener("loadeddata", onData)
+    v.addEventListener("error", onErr)
+    v.load()
+  })
+}
 
 const done = new Set<BootTask>()
 let resolveReady: () => void = () => {}
@@ -117,7 +146,13 @@ export function startBoot() {
   else
     fetch(bigBangFilm)
       .then((r) => (r.ok ? r.blob() : Promise.reject()))
-      .then((b) => (filmUrl = URL.createObjectURL(b)))
+      .then((b) => {
+        filmUrl = URL.createObjectURL(b)
+        return primeVideo(filmUrl)
+      })
+      .then((v) => {
+        filmVideo = v
+      })
       .catch(() => {})
       .then(() => bootDone("film"))
   window.setTimeout(finish, MAX_WAIT)

@@ -11,20 +11,22 @@ import { bootReady } from "../boot"
 export const STAGE = { wait: -1, spark: 0, bang: 1, letters: 2, decrypt: 3, settle: 4, done: 5 } as const
 
 /** ms from the intro's start (the singularity) to the bang */
-export const BANG_AT = 1150
+export const BANG_AT = 900
 
 const TIMELINE: [number, number][] = [
   [STAGE.bang, BANG_AT],
-  [STAGE.letters, 1900],
-  // KARL'S decrypts in by ~2.45 s and holds clean until here, long enough to read
-  [STAGE.decrypt, 3300],
-  [STAGE.settle, 4250],
-  [STAGE.done, 5100],
+  [STAGE.letters, 1750],
+  // KARL'S decrypts in by ~2.3 s and holds clean while the cosmic web parts into newborn stars
+  [STAGE.decrypt, 3150],
+  // Match-cut dissolves right as the Veo 3.1 spiral galaxy & amber nebula settle into the hero's 3D framing
+  [STAGE.settle, 4150],
+  [STAGE.done, 5050],
 ]
 
 export function useIntro() {
   const reduce = useReducedMotion()
   const [stage, setStage] = useState<number>(reduce ? STAGE.done : STAGE.wait)
+  const [run, setRun] = useState(0)
   const [skipped, setSkipped] = useState(!!reduce)
   const timers = useRef<number[]>([])
   const stageRef = useRef(stage)
@@ -40,6 +42,7 @@ export function useIntro() {
   const replay = useCallback(() => {
     if (reduce) return
     setSkipped(false)
+    setRun((r) => r + 1)
     schedule()
   }, [reduce, schedule])
 
@@ -89,5 +92,5 @@ export function useIntro() {
     return () => window.removeEventListener("keydown", onKey)
   }, [stage, skip])
 
-  return { stage, skipped, skip, replay }
+  return { stage, run, skipped, skip, replay }
 }

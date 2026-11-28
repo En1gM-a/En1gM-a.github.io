@@ -64,7 +64,7 @@ export function Nav({ visible }: { visible: boolean }) {
       }`}
       initial={{ opacity: 0, y: -12 }}
       animate={visible ? { opacity: 1, y: 0 } : { opacity: 0, y: -12 }}
-      transition={{ duration: 0.6, ease: "easeOut" }}
+      transition={{ duration: visible ? 0.6 : 0.14, ease: "easeOut" }}
       inert={!visible}
     >
       <nav aria-label="Primary" className="gutter flex h-16 items-center justify-between">

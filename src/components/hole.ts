@@ -6,6 +6,7 @@
 
 // Imported, so its URL carries a content hash and a new film is never shadowed by a cached old one
 import blackHoleFilm from "../media/black-hole.mp4"
+import { primeVideo } from "../boot"
 
 /** When the page starts to fall in, and how long it takes (s after the hole opens) */
 export const PULL_FROM = 0.15
@@ -16,17 +17,25 @@ const smooth = (a: number, b: number, v: number) => {
   return x * x * (3 - 2 * x)
 }
 
-/** The film of the fall (Veo 3.1 in Google Flow) as a local blob URL once loaded; empty until then, and the hole is drawn live */
+/** The film of the fall (Google Flow) as a local blob URL once loaded; empty until then, and the hole is drawn live */
 export let holeFilm = ""
+/** Pre-decoded video element primed when approaching the footer for 0ms start latency */
+export let holeVideo: HTMLVideoElement | null = null
 let asked = false
 
-/** Fetch the film into memory, once, as "Back to orbit" comes near, so it plays without waiting on the network */
+/** Fetch and prime the film into memory, once, as "Back to orbit" comes near */
 export function preloadHoleFilm() {
   if (asked) return
   asked = true
   fetch(blackHoleFilm)
     .then((r) => (r.ok ? r.blob() : Promise.reject()))
-    .then((b) => (holeFilm = URL.createObjectURL(b)))
+    .then((b) => {
+      holeFilm = URL.createObjectURL(b)
+      return primeVideo(holeFilm)
+    })
+    .then((v) => {
+      holeVideo = v
+    })
     .catch(() => {})
 }
 
