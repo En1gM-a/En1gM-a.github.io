@@ -69,8 +69,11 @@ const cloudFragment = /* glsl */ `
     vec3 c1 = texture2D(uMap, rot(vUv, a)).rgb;
     vec3 c2 = texture2D(uMap, rot((vUv - 0.5) * 0.94 + 0.5, -a * 1.4 + 0.6)).rgb;
     vec3 col = mix(c1, c2, 0.3 + 0.2 * sin(uTime * 0.05));
-    col *= 1.0 - smoothstep(0.3, 0.5, length(vUv - 0.5));
-    gl_FragColor = vec4(col, uOpacity);
+    col *= 1.0 - smoothstep(0.28, 0.49, length(vUv - 0.5));
+    vec3 lit = col * uOpacity;
+    // Output luminance-scaled alpha so transparent quad edges add zero alpha over the CSS backdrop (no seam!)
+    float alpha = clamp(max(lit.r, max(lit.g, lit.b)), 0.0, 1.0);
+    gl_FragColor = vec4(lit, alpha);
   }
 `
 
@@ -123,7 +126,12 @@ export function nebulaMaterial(map: THREE.Texture | null = null) {
     fragmentShader: cloudFragment,
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: { uMap: { value: map }, uTime: { value: Math.random() * 100 }, uOpacity: { value: 0 } },
   })
 }

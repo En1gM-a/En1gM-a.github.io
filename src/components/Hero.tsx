@@ -266,12 +266,12 @@ function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean
     scope.add(() => {
       if (stage === STAGE.bang) {
         createTimeline()
-          .add(s.params, { chroma: 0.85, zoom: 1.045, particles: 0.92, duration: 220, ease: "outQuad" }, 0)
-          .add(s.params, { chroma: 0.1, zoom: 1.01, duration: 760, ease: "outExpo" }, 220)
+          .add(s.params, { chroma: 0.42, zoom: 1.032, particles: 0.85, duration: 200, ease: "outQuad" }, 0)
+          .add(s.params, { chroma: 0, zoom: 1, duration: 680, ease: "outExpo" }, 200)
       } else if (stage === STAGE.decrypt) {
         createTimeline()
-          .add(s.params, { chroma: 0.52, duration: 150, ease: "outQuad" }, 0)
-          .add(s.params, { chroma: 0.08, duration: 520, ease: "outExpo" }, 150)
+          .add(s.params, { chroma: 0.28, duration: 140, ease: "outQuad" }, 0)
+          .add(s.params, { chroma: 0, duration: 480, ease: "outExpo" }, 140)
       } else if (stage >= STAGE.settle && !dissolved.current) {
         dissolved.current = true
         if (skipped) {
@@ -284,15 +284,15 @@ function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean
             onComplete: () => onDoneRef.current(),
           })
         } else {
-          // ATMOS-style radial-blur + Perlin match-cut melts the Veo spiral galaxy directly into the live 3D GalaxyBackground
+          // ATMOS-style radial-blur + Perlin match-cut melts the 1080p60 spiral galaxy directly into the live 3D GalaxyBackground
           const tl = createTimeline({ onComplete: () => onDoneRef.current() })
           tl.add(s.params, { dissolve: 1, duration: 1550, ease: "inOutCubic" }, 0)
             .add(s.params, { wave: 1.45, duration: 1550, ease: "inOutCubic" }, 0)
-            .add(s.params, { zoom: 1.12, duration: 1550, ease: "inOutQuad" }, 0)
-            .add(s.params, { chroma: 0.55, duration: 360, ease: "outQuad" }, 0)
-            .add(s.params, { chroma: 0, duration: 1190, ease: "outExpo" }, 360)
+            .add(s.params, { zoom: 1.08, duration: 1550, ease: "inOutQuad" }, 0)
+            .add(s.params, { chroma: 0.32, duration: 340, ease: "outQuad" }, 0)
+            .add(s.params, { chroma: 0, duration: 1210, ease: "outExpo" }, 340)
             .add(s.params, { particles: 0, duration: 1250, ease: "inCubic" }, 160)
-            .add(s.video, { playbackRate: 0.55, duration: 1300, ease: "outQuad" }, 0)
+            .add(s.video, { playbackRate: 0.65, duration: 1300, ease: "outQuad" }, 0)
         }
       }
     })

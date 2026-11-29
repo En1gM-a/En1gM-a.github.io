@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react"
+import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent } from "react"
 import { motion, useAnimationFrame, useReducedMotion } from "motion/react"
+import { animate, createScope, stagger } from "animejs"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { skillGroups } from "../data/content"
+import type { CorePlanet } from "../three/corePlanet"
 
 // Orbit radius (fraction of half the stage width) and angular speed per group
 const ORBITS = [
@@ -11,6 +13,64 @@ const ORBITS = [
   { r: 0.86, speed: -0.11 },
 ]
 const TINTS = ["#67e8f9", "#a78bfa", "#f472b6", "#4ade80"]
+
+/** Three.js 3D core planet inside OrbitSystem with graceful CSS fallback */
+function CorePlanetOrb({
+  active,
+  steer,
+}: {
+  active: number | null
+  steer: MutableRefObject<{ speed: number; tilt: number; targetSpeed: number; targetTilt: number }>
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const orb = useRef<CorePlanet | null>(null)
+  const reduce = useReducedMotion()
+  const [fallback, setFallback] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    let mounted: CorePlanet | null = null
+    import("../three/corePlanet")
+      .then(({ mountCorePlanet }) => {
+        if (cancelled || !host.current) return
+        mounted = mountCorePlanet(host.current, { reduce: !!reduce })
+        if (!mounted) {
+          setFallback(true)
+          return
+        }
+        orb.current = mounted
+      })
+      .catch(() => {
+        if (!cancelled) setFallback(true)
+      })
+    return () => {
+      cancelled = true
+      orb.current = null
+      mounted?.dispose()
+    }
+  }, [reduce])
+
+  useEffect(() => {
+    orb.current?.setAccent(active !== null ? TINTS[active] : null)
+  }, [active])
+
+  useAnimationFrame(() => {
+    orb.current?.setSteer(steer.current.speed, steer.current.tilt)
+  })
+
+  return (
+    <div ref={host} className="pointer-events-none absolute top-1/2 left-1/2 z-[2] size-[clamp(146px,20vw,248px)] -translate-1/2">
+      {fallback && (
+        <div className="absolute inset-[20%] overflow-hidden rounded-full bg-[radial-gradient(circle_at_32%_28%,#e9e3ff_0%,#a78bfa_22%,#4c1d95_58%,#120a2e_100%)] shadow-[inset_-14px_-18px_32px_rgba(3,4,9,0.85),0_0_60px_rgba(167,139,250,0.35)]">
+          <div className="absolute inset-0 animate-[planet-drift_18s_linear_infinite] bg-[repeating-linear-gradient(-18deg,transparent_0px,transparent_9px,rgb(255_255_255/0.07)_10px,transparent_14px)] bg-[length:200%_100%] mix-blend-screen" />
+        </div>
+      )}
+      <span className="label absolute inset-0 grid place-items-center text-[10px] text-white/85 drop-shadow-[0_1px_8px_rgba(3,4,9,0.9)]">
+        KAB
+      </span>
+    </div>
+  )
+}
 
 /** Planet with skill chips on tilted elliptical orbits; depth-sorted every frame without React renders */
 function OrbitSystem({ active }: { active: number | null }) {
@@ -114,14 +174,8 @@ function OrbitSystem({ active }: { active: number | null }) {
         ))}
       </svg>
 
-      {/* Planet core */}
-      <div className="absolute top-1/2 left-1/2 z-[2] size-[clamp(84px,12vw,148px)] -translate-1/2">
-        <div className="absolute -inset-[45%] rounded-full bg-[radial-gradient(circle,rgb(167_139_250/0.35),transparent_62%)]" />
-        <div className="relative size-full overflow-hidden rounded-full bg-[radial-gradient(circle_at_32%_28%,#e9e3ff_0%,#a78bfa_22%,#4c1d95_58%,#120a2e_100%)] shadow-[inset_-14px_-18px_32px_rgba(3,4,9,0.85),0_0_60px_rgba(167,139,250,0.35)]">
-          <div className="absolute inset-0 animate-[planet-drift_18s_linear_infinite] bg-[repeating-linear-gradient(-18deg,transparent_0px,transparent_9px,rgb(255_255_255/0.07)_10px,transparent_14px)] bg-[length:200%_100%] mix-blend-screen" />
-        </div>
-        <span className="label absolute inset-0 grid place-items-center text-[10px] text-white/80">KAB</span>
-      </div>
+      {/* 3D Three.js core planet */}
+      <CorePlanetOrb active={active} steer={steer} />
 
       {flat.map(({ item, gi }, i) => (
         <span
@@ -164,9 +218,30 @@ function Marquee({ items, reverse = false }: { items: string[]; reverse?: boolea
 
 export function Skills() {
   const [active, setActive] = useState<number | null>(null)
+  const cardsRef = useRef<HTMLDivElement>(null)
   // Steering follows a mouse; on touch screens the group cards light up their orbit instead
   const [touch] = useState(() => typeof window !== "undefined" && window.matchMedia("(hover: none)").matches)
   const all = skillGroups.flatMap((g) => g.items)
+
+  // anime.js v4 crisp skill-chip pulse when highlighting a skill orbit
+  useEffect(() => {
+    if (active === null || !cardsRef.current) return
+    const scope = createScope({
+      root: cardsRef,
+      mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" },
+    }).add((self) => {
+      if (self?.matches.reduce) return
+      const chips = cardsRef.current?.querySelectorAll(`[data-group="${active}"] .chip`)
+      if (!chips?.length) return
+      animate(chips, {
+        y: [0, -4, 0],
+        duration: 420,
+        delay: stagger(28),
+        ease: "outBack(1.5)",
+      })
+    })
+    return () => scope.revert()
+  }, [active])
 
   return (
     <section id="skills" className="relative scroll-mt-16 py-24 sm:py-32">
@@ -177,14 +252,16 @@ export function Skills() {
           <p className="label mt-2 text-center">{touch ? "Tap a group below to light up its orbit" : "Move across the system to steer the orbits"}</p>
         </motion.div>
 
-        <div className="mt-14 grid gap-4 sm:grid-cols-2 sm:gap-5">
+        <div ref={cardsRef} className="mt-14 grid gap-4 sm:grid-cols-2 sm:gap-5">
           {skillGroups.map((g, i) => (
             <motion.article
               key={g.id}
+              data-group={i}
               {...reveal}
               transition={{ ...reveal.transition, delay: 0.06 * i }}
               onPointerEnter={() => setActive(i)}
               onPointerLeave={() => setActive(null)}
+              onClick={() => touch && setActive((cur) => (cur === i ? null : i))}
               className="panel group rounded-2xl p-6 transition-colors hover:border-white/20 sm:p-7"
               style={{ borderColor: active === i ? `${TINTS[i]}66` : undefined }}
             >

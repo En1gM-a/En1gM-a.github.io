@@ -108,11 +108,11 @@ vec3 sampleCAS(vec2 uv, float sharpness) {
 }
 
 vec3 sampleFilm(vec2 uv, vec2 radialDir, float r) {
-  float shift = uChroma * 0.0038 * smoothstep(0.06, 0.78, r);
-  vec3 col = sampleCAS(uv, 0.85);
+  float shift = uChroma * 0.0034 * smoothstep(0.14, 0.85, r);
+  vec3 col = sampleCAS(uv, uKind < 0.5 ? 0.30 : 0.85);
   if (shift > 0.0002) {
-    col.r = texture2D(tVideo, clamp(uv + radialDir * shift, 0.0, 1.0)).r;
-    col.b = texture2D(tVideo, clamp(uv - radialDir * shift, 0.0, 1.0)).b;
+    col.r = mix(col.r, texture2D(tVideo, clamp(uv + radialDir * shift, 0.0, 1.0)).r, 0.78);
+    col.b = mix(col.b, texture2D(tVideo, clamp(uv - radialDir * shift, 0.0, 1.0)).b, 0.78);
   }
   // Calibrate dark floor to #030409 void and keep luminous highlights clean
   col = max(col - 0.008, 0.0) * 1.02;
@@ -368,6 +368,7 @@ export function mountFilmStage(
   videoTex.minFilter = THREE.LinearFilter
   videoTex.magFilter = THREE.LinearFilter
   videoTex.generateMipmaps = false
+  videoTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
 
   const params: FilmParams = {
     opacity: 1,

@@ -1,4 +1,5 @@
 import * as THREE from "three"
+import { animate, createTimeline } from "animejs"
 import { createAstronaut } from "./astronaut"
 import { spaceEnvironment } from "./env"
 import { bakeNebulae, nebulaMaterial } from "./nebula"
@@ -11,44 +12,21 @@ export type Palette = {
   c: string
   atmo: string
   ring?: string
-  /** Under construction: an amber scaffold ring */
+  /** Under construction: an amber holographic orbital scaffold */
   wip?: boolean
 }
 
 /** p: position along the route (0 … n-1, fractional while travelling); warp 0…1; entry 0…1 as the section arrives */
 export type VoyageState = { p: number; warp: number; entry: number }
 
-export type Voyage = { dispose: () => void }
+export type Voyage = {
+  pulseArrival: (index: number) => void
+  setInspect: (on: boolean) => void
+  dispose: () => void
+}
 
-const SPACING = 70 // distance between destinations along the route
-const SIDE_X = 15 // how far each planet sits off the route
-
-const ringFragment = /* glsl */ `
-  uniform vec3 uColor;
-  uniform float uInner;
-  uniform float uOuter;
-  uniform float uDashed;
-  varying vec3 vPos;
-  void main() {
-    float r = (length(vPos.xy) - uInner) / (uOuter - uInner);
-    float bands = 0.55 + 0.45 * sin(r * 46.0) * sin(r * 13.0 + 1.3);
-    float edge = smoothstep(0.0, 0.08, r) * (1.0 - smoothstep(0.85, 1.0, r));
-    float alpha = bands * edge * 0.55;
-    if (uDashed > 0.5) {
-      float ang = atan(vPos.y, vPos.x);
-      alpha *= step(0.5, fract(ang * 9.0)) * 1.4;
-    }
-    gl_FragColor = vec4(uColor * (0.6 + bands * 0.6), alpha);
-  }
-`
-
-const ringVertex = /* glsl */ `
-  varying vec3 vPos;
-  void main() {
-    vPos = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`
+const SPACING = 74
+const SIDE_X = 15
 
 const pointsVertex = /* glsl */ `
   uniform float uSize;
@@ -71,22 +49,6 @@ const pointsFragment = /* glsl */ `
     gl_FragColor = vec4(vColor * s, s);
   }
 `
-
-function glowTexture() {
-  const size = 256
-  const c = document.createElement("canvas")
-  c.width = c.height = size
-  const ctx = c.getContext("2d")!
-  const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.18, size / 2, size / 2, size / 2)
-  g.addColorStop(0, "rgba(255,255,255,0.9)")
-  g.addColorStop(0.35, "rgba(255,255,255,0.35)")
-  g.addColorStop(1, "rgba(255,255,255,0)")
-  ctx.fillStyle = g
-  ctx.fillRect(0, 0, size, size)
-  const t = new THREE.CanvasTexture(c)
-  t.colorSpace = THREE.SRGBColorSpace
-  return t
-}
 
 function cloudTexture(color: THREE.Color) {
   const size = 256
@@ -163,11 +125,8 @@ export function createVoyage(
   }: {
     palettes: Palette[]
     read: () => VoyageState
-    /** Lighter geometry and resolution for phones */
     mobile: boolean
-    /** Portrait screens: each planet looms at the top, the project sits below it */
     tall: boolean
-    /** Called once every shader has compiled and every surface has baked (the loader waits for it) */
     onReady?: () => void
   },
 ): Voyage | null {
@@ -177,7 +136,7 @@ export function createVoyage(
   } catch {
     return null
   }
-  const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.6 : 1.75)
+  const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75)
   renderer.setPixelRatio(dpr)
   renderer.setClearColor(0x000000, 0)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -185,69 +144,146 @@ export function createVoyage(
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 900)
   const n = palettes.length
-  const glow = glowTexture()
-  const planets: { mesh: THREE.Mesh; spin: number; light: THREE.Vector3; atmo: THREE.Color }[] = []
-  const looks: PlanetLook[] = []
+
+  // Shared geometries for moons & instanced ring shards / construction drones (minimal GPU footprint)
+  const sharedShardGeo = new THREE.DodecahedronGeometry(1, 0)
+  const sharedDroneGeo = new THREE.OctahedronGeometry(1, 0)
+  const sharedMoonGeo = new THREE.SphereGeometry(1, mobile ? 24 : 36, mobile ? 18 : 26)
+  const dummy = new THREE.Object3D()
+
+  type PlanetEntry = {
+    root: THREE.Group
+    mesh: THREE.Mesh
+    center: THREE.Vector3
+    radius: number
+    spin: number
+    lightW: THREE.Vector3
+    lightV: THREE.Vector3
+    atmo: THREE.Color
+    look: PlanetLook
+    moonPivot: THREE.Group
+    moonMesh: THREE.Mesh
+    moonSpeed: number
+    belt: THREE.InstancedMesh | null
+    beltMat: THREE.MeshStandardMaterial | null
+    beltSpeed: number
+    boostState: { boost: number; spinKick: number }
+  }
+
+  const planets: PlanetEntry[] = []
   const galaxies: THREE.Points[] = []
   const nebulae: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial }[] = []
-  // Where a point sits on screen from destination i's parking spot (wide layout): sx, sy in -1..1, D deep
+
   const tanH = Math.tan(THREE.MathUtils.degToRad(24))
   const fromStation = (i: number, sx: number, sy: number, D: number) => {
     const side = i % 2 === 0 ? 1 : -1
     return new THREE.Vector3(-side * 2.5 + sx * D * tanH * 1.6, 1.2 + sy * D * tanH, -i * SPACING + 33 - D)
   }
 
+  const segs: [number, number] = mobile ? [72, 52] : [128, 96]
+
   palettes.forEach((pal, i) => {
     const side = i % 2 === 0 ? 1 : -1
     const z = -i * SPACING
-    const radius = 9.5 + (i % 3) * 0.9
-    const center = tall ? new THREE.Vector3(side * 3.5, 7, z) : new THREE.Vector3(side * SIDE_X, i % 2 ? 1.5 : -1.2, z)
+    const radius = 9.5 + (i % 3) * 0.85
+    const center = tall ? new THREE.Vector3(side * 3.5, 7, z) : new THREE.Vector3(side * SIDE_X, i % 2 ? 1.4 : -1.1, z)
 
-    // Lit from the route's side, so the bright limb faces the content
-    const light = new THREE.Vector3(-side * 0.65, 0.42, 0.62).normalize()
-    const look = createPlanetLook(pal, i, light)
-    looks.push(look)
-    const segs: [number, number] = mobile ? [80, 56] : [128, 96]
+    const root = new THREE.Group()
+    root.position.copy(center)
+    scene.add(root)
+
+    // Pre-compute exact world ring orientation so planet-on-ring & ring-on-planet shadows match pixel-for-pixel
+    const hasRing = !!(pal.ring || pal.wip)
+    const inner = radius * (pal.wip ? 1.26 : 1.36)
+    const outer = radius * (pal.wip ? 1.56 : 2.22)
+    const ringQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2 + 0.34, side * 0.28, 0))
+    const ringNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(ringQuat).normalize()
+
+    const lightW = new THREE.Vector3(-side * 0.68, 0.42, 0.60).normalize()
+    const lightV = lightW.clone()
+    const look = createPlanetLook(pal, i, lightV, lightW, center, radius, hasRing ? { normal: ringNormal, inner, outer } : undefined)
+
+    // Planet body + dual-layer cloud sphere + volumetric BackSide Fresnel atmosphere shell
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, ...segs), look.surface)
-    mesh.position.copy(center)
-    mesh.rotation.z = (side * 0.35) / (1 + (i % 2))
-    scene.add(mesh)
-    if (look.clouds) mesh.add(new THREE.Mesh(new THREE.SphereGeometry(radius * 1.012, ...segs), look.clouds))
-    planets.push({ mesh, spin: 0.04 + (i % 3) * 0.015, light, atmo: new THREE.Color(pal.atmo) })
+    mesh.rotation.z = (side * 0.32) / (1 + (i % 2))
+    root.add(mesh)
+    if (look.clouds) mesh.add(new THREE.Mesh(new THREE.SphereGeometry(radius * 1.014, ...segs), look.clouds))
 
-    // Atmospheric halo behind the disc
-    const halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glow, color: new THREE.Color(pal.atmo), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.7, toneMapped: false }),
-    )
-    halo.position.copy(center)
-    halo.scale.setScalar(radius * 3)
-    scene.add(halo)
+    const atmoShell = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.155, mobile ? 48 : 72, mobile ? 36 : 52), look.atmo)
+    atmoShell.renderOrder = 2
+    root.add(atmoShell)
 
-    if (pal.ring || pal.wip) {
-      const inner = radius * (pal.wip ? 1.25 : 1.35)
-      const outer = radius * (pal.wip ? 1.45 : 2.15)
-      const ringMat = new THREE.ShaderMaterial({
-        vertexShader: ringVertex,
-        fragmentShader: ringFragment,
+    // Analytical shadowed ring / WIP holographic orbital scaffold
+    let belt: THREE.InstancedMesh | null = null
+    let beltMat: THREE.MeshStandardMaterial | null = null
+    if (hasRing && look.ring) {
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 180, 1), look.ring)
+      ringMesh.quaternion.copy(ringQuat)
+      ringMesh.renderOrder = 1
+      root.add(ringMesh)
+
+      // 3D Instanced delicate ice-rock ring debris or sleek orbital relay beacons (WIP)
+      const count = pal.wip ? (mobile ? 12 : 18) : mobile ? 85 : 220
+      beltMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(pal.wip ? "#fbbf24" : pal.ring!).lerp(new THREE.Color("#dbeafe"), pal.wip ? 0.1 : 0.25),
+        emissive: new THREE.Color(pal.wip ? "#f59e0b" : pal.atmo),
+        emissiveIntensity: pal.wip ? 0.95 : 0.14,
+        roughness: pal.wip ? 0.35 : 0.62,
+        metalness: pal.wip ? 0.72 : 0.15,
         transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uColor: { value: new THREE.Color(pal.wip ? "#fbbf24" : pal.ring) },
-          uInner: { value: inner },
-          uOuter: { value: outer },
-          uDashed: { value: pal.wip ? 1 : 0 },
-        },
+        opacity: 0.88,
       })
-      const ring = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 160, 1), ringMat)
-      ring.position.copy(center)
-      ring.rotation.x = -Math.PI / 2 + 0.32
-      ring.rotation.y = side * 0.28
-      scene.add(ring)
+      belt = new THREE.InstancedMesh(pal.wip ? sharedDroneGeo : sharedShardGeo, beltMat, count)
+      belt.quaternion.copy(ringQuat)
+      for (let k = 0; k < count; k++) {
+        const ang = pal.wip ? (k / count) * Math.PI * 2 : Math.random() * Math.PI * 2
+        let u = pal.wip ? (k % 2 === 0 ? 0.24 : 0.76) : Math.random()
+        if (!pal.wip && Math.abs(u - 0.58) < 0.055) u = u < 0.58 ? 0.48 : 0.68
+        const rr = inner + u * (outer - inner)
+        const thickness = pal.wip ? (k % 2 === 0 ? 0.22 : -0.22) : (Math.random() - 0.5) * 0.38
+        dummy.position.set(Math.cos(ang) * rr, Math.sin(ang) * rr, thickness)
+        dummy.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
+        const sc = pal.wip ? 0.09 + (k % 3) * 0.025 : 0.028 + Math.pow(Math.random(), 2.4) * 0.075
+        dummy.scale.set(sc, sc * (pal.wip ? 1.55 : 0.7 + Math.random() * 0.5), sc * (0.75 + Math.random() * 0.5))
+        dummy.updateMatrix()
+        belt.setMatrixAt(k, dummy.matrix)
+      }
+      belt.instanceMatrix.needsUpdate = true
+      root.add(belt)
     }
 
-    // This destination's own galaxy and nebula, hanging in the sky beyond the planet
-    const g = miniGalaxy(mobile ? 2200 : 6000, new THREE.Color(pal.c), new THREE.Color(pal.atmo), 220 * dpr)
+    // Orbiting 3D cratered moon (tilted naturally out of the equator)
+    const moonPivot = new THREE.Group()
+    moonPivot.rotation.set(0.28 * (i % 2 ? 1 : -1), i * 1.4, -side * 0.22)
+    root.add(moonPivot)
+    const moonR = radius * (0.125 + (i % 3) * 0.025)
+    const moonDist = radius * (hasRing ? (pal.wip ? 1.78 : 2.38) : 1.68 + (i % 2) * 0.18)
+    const moonMesh = new THREE.Mesh(sharedMoonGeo, look.moon)
+    moonMesh.scale.setScalar(moonR)
+    moonMesh.position.set(moonDist, 0, 0)
+    moonPivot.add(moonMesh)
+
+    planets.push({
+      root,
+      mesh,
+      center,
+      radius,
+      spin: 0.042 + (i % 3) * 0.015,
+      lightW,
+      lightV,
+      atmo: new THREE.Color(pal.atmo),
+      look,
+      moonPivot,
+      moonMesh,
+      moonSpeed: (0.16 + (i % 3) * 0.05) * (i % 2 ? -1 : 1),
+      belt,
+      beltMat,
+      beltSpeed: pal.wip ? 0.18 : 0.045,
+      boostState: { boost: 0, spinKick: 0 },
+    })
+
+    // Destination's background galaxy & Hubble nebula
+    const g = miniGalaxy(mobile ? 2200 : 5500, new THREE.Color(pal.c), new THREE.Color(pal.atmo), 220 * dpr)
     if (tall) g.position.set(-side * 26, 12, z - 80)
     else {
       g.position.copy(fromStation(i, -side * 0.12, 0.6, 120))
@@ -258,7 +294,14 @@ export function createVoyage(
     galaxies.push(g)
 
     const neb = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: cloudTexture(new THREE.Color(pal.b)), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55, toneMapped: false }),
+      new THREE.SpriteMaterial({
+        map: cloudTexture(new THREE.Color(pal.b)),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0.48,
+        toneMapped: false,
+      }),
     )
     neb.position.set(-side * 12, 4, z - 60)
     neb.scale.setScalar(110)
@@ -266,16 +309,16 @@ export function createVoyage(
 
     if (!tall) {
       const mat = nebulaMaterial()
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat)
-      mesh.position.copy(fromStation(i, side * 0.45, 0.25, 170))
-      mesh.scale.setScalar(2 * 170 * tanH * 2)
-      mesh.renderOrder = -1
-      scene.add(mesh)
-      nebulae.push({ mesh, mat })
+      const nbMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat)
+      nbMesh.position.copy(fromStation(i, side * 0.45, 0.25, 170))
+      nbMesh.scale.setScalar(2 * 170 * tanH * 2)
+      nbMesh.renderOrder = -1
+      scene.add(nbMesh)
+      nebulae.push({ mesh: nbMesh, mat })
     }
   })
 
-  // Star streaks along the route: dots at rest, long trails at warp
+  // Hyperspace warp streaks along the route
   const streakCount = mobile ? 450 : 1100
   const routeStart = 80
   const routeEnd = -(n - 1) * SPACING - 140
@@ -290,12 +333,18 @@ export function createVoyage(
   }
   const streakGeo = new THREE.BufferGeometry()
   streakGeo.setAttribute("position", new THREE.BufferAttribute(linePos, 3))
-  const streakMat = new THREE.LineBasicMaterial({ color: 0xd8f3ff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const streakMat = new THREE.LineBasicMaterial({
+    color: 0xd8f3ff,
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  })
   const streaks = new THREE.LineSegments(streakGeo, streakMat)
   scene.add(streaks)
 
-  // A crew member in NASA's suit rides with the camera, so he is always in view: he floats in the open
-  // corner above each planet (beside it on phones), clear of the project details
+  // Crew astronaut riding on the camera rig
   const env = spaceEnvironment(renderer)
   scene.environment = env
   const astro = createAstronaut({
@@ -325,8 +374,7 @@ export function createVoyage(
   const astroWorld = new THREE.Vector3()
   const rimDir = new THREE.Vector3()
 
-  // Bake the planet surfaces and nebulae while the loader covers the page: each shader compiles off the
-  // main thread first, then one surface per frame; if the voyage comes into view first, finish at once
+  // Progressive baking: bake Planet 0 immediately so boot finishes 3x faster, then lazily bake Planets 1..n-1
   const baker = createPlanetBaker(renderer, { mobile })
   const nebulaPalettes = palettes.map((pal) => {
     const h = (c: string) => parseInt(c.slice(1), 16)
@@ -337,33 +385,31 @@ export function createVoyage(
   let stopped = false
   const nextFrame = () => (hurry ? Promise.resolve() : new Promise<void>((r) => requestAnimationFrame(() => r())))
   const bakeAll = async () => {
-    // Everything compiles and bakes up front, while the loader is up: on a first visit a heavy compile (and the
-    // first draw into each bake target) can hold the page still for seconds, which after the intro would land
-    // right in the hand-over to the home page
-    const compiled = renderer.compileAsync(scene, camera).catch(() => {})
-    const clouds = nebulae.length ? bakeNebulae(renderer, nebulaPalettes, 512) : Promise.resolve([])
-    await Promise.all([compiled, baker.ready, clouds])
-    const targets = await clouds
-    for (let i = 0; i < palettes.length; i++) {
-      if (stopped) return targets.forEach((t) => t.dispose())
-      baker.bake(looks[i], palettes[i], i)
-      await nextFrame()
-    }
+    // Run sequentially so Direct3D11 never contends on multiple concurrent compileAsync passes on one WebGLRenderer
+    if (palettes.length > 0 && !stopped) baker.bake(planets[0].look, palettes[0], 0)
+    await nextFrame()
+    if (stopped) return
+    const targets = nebulae.length ? await bakeNebulae(renderer, nebulaPalettes, 512) : []
     if (stopped) return targets.forEach((t) => t.dispose())
     nebulaTargets = targets
     nebulae.forEach((nb, i) => (nb.mat.uniforms.uMap.value = targets[i].texture))
-    // One warm-up frame uploads everything to the GPU
+
+    // Warm-up render compiles Stop 0's shaders immediately and releases #boot fast
     render(performance.now())
     onReady?.()
+
+    // Lazily bake remaining worlds one per idle frame (or immediately if user enters Projects)
+    for (let i = 1; i < palettes.length; i++) {
+      await nextFrame()
+      if (stopped) return
+      baker.bake(planets[i].look, palettes[i], i)
+    }
   }
-  bakeAll()
   const flushBakes = () => {
     hurry = true
   }
   const sideOf = (i: number) => (i % 2 === 0 ? 1 : -1)
 
-  // Camera stations: parked up the route from each planet, looking straight ahead,
-  // so the planet sits large at the screen edge on its own side
   const station = (i: number, out: THREE.Vector3) => {
     const side = i % 2 === 0 ? 1 : -1
     return tall ? out.set(0, 0.5, -i * SPACING + 36) : out.set(-side * 2.5, 1.2, -i * SPACING + 33)
@@ -371,6 +417,43 @@ export function createVoyage(
   const target = (i: number, out: THREE.Vector3) => {
     const side = i % 2 === 0 ? 1 : -1
     return tall ? out.set(0, -1.5, -i * SPACING - 6) : out.set(-side * 2.5, 0.6, -i * SPACING - 7)
+  }
+
+  // anime.js v4 interactive inspection & arrival choreography state
+  const inspectState = { amount: 0 }
+  let inspecting = false
+  const drag = { active: false, x: 0, y: 0, yaw: 0, pitch: 0, tyaw: 0, tpitch: 0 }
+  const activeAnims = new Set<ReturnType<typeof animate> | ReturnType<typeof createTimeline>>()
+  const trackAnim = <T extends ReturnType<typeof animate> | ReturnType<typeof createTimeline>>(a: T): T => {
+    activeAnims.add(a)
+    return a
+  }
+
+  const pulseArrival = (index: number) => {
+    const pl = planets[index]
+    if (!pl) return
+    const tl = trackAnim(createTimeline())
+    tl.add(pl.boostState, { boost: 0.95, spinKick: 0.42, duration: 320, ease: "outQuad" }, 0).add(
+      pl.boostState,
+      { boost: 0, spinKick: 0, duration: 920, ease: "outExpo" },
+      320,
+    )
+  }
+
+  const setInspect = (on: boolean) => {
+    if (inspecting === on) return
+    inspecting = on
+    if (!on) {
+      drag.tyaw = 0
+      drag.tpitch = 0
+    }
+    trackAnim(
+      animate(inspectState, {
+        amount: on ? 1 : 0,
+        duration: on ? 880 : 680,
+        ease: "outExpo",
+      }),
+    )
   }
 
   const camPos = new THREE.Vector3()
@@ -381,8 +464,10 @@ export function createVoyage(
   const tB = new THREE.Vector3()
   const desiredPos = new THREE.Vector3()
   const desiredLook = new THREE.Vector3()
+  const inspectPos = new THREE.Vector3()
+  const inspectLook = new THREE.Vector3()
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
-  let raf = 0
+
   let running = false
   let onScreen = false
   let last = performance.now()
@@ -399,7 +484,7 @@ export function createVoyage(
   }
 
   const render = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000)
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
     last = now
     time += dt
     const { p, warp, entry } = read()
@@ -409,34 +494,70 @@ export function createVoyage(
 
     desiredPos.lerpVectors(station(i0, sA), station(i1, sB), f)
     desiredPos.y += Math.sin(Math.PI * f) * 3.5
-    // Arriving from deep space as the section scrolls in
     desiredPos.z += Math.pow(1 - entry, 2) * 140
     desiredLook.lerpVectors(target(i0, tA), target(i1, tB), f)
 
     pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 3)
     pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 3)
-    desiredPos.x += pointer.x * 1.2
-    desiredPos.y += pointer.y * 0.8
+    drag.yaw += (drag.tyaw - drag.yaw) * Math.min(1, dt * 7)
+    drag.pitch += (drag.tpitch - drag.pitch) * Math.min(1, dt * 7)
+
+    const insp = inspectState.amount
+    const focusIdx = Math.max(0, Math.min(n - 1, Math.round(p)))
+    const focusPlanet = planets[focusIdx]
+    if (insp > 0.001 && focusPlanet) {
+      // Orbit smoothly right in front of the active planet so sphere, atmosphere, rings & moon frame cleanly
+      const dist = focusPlanet.radius * (tall ? 3.9 : 3.25)
+      inspectLook.copy(focusPlanet.center)
+      inspectPos.set(
+        focusPlanet.center.x + Math.sin(drag.yaw) * dist,
+        focusPlanet.center.y + Math.sin(drag.pitch) * dist * 0.65,
+        focusPlanet.center.z + Math.cos(drag.yaw) * Math.cos(drag.pitch) * dist,
+      )
+      desiredPos.lerp(inspectPos, insp)
+      desiredLook.lerp(inspectLook, insp)
+    } else {
+      desiredPos.x += pointer.x * 1.2
+      desiredPos.y += pointer.y * 0.8
+    }
 
     if (first) {
       camPos.copy(desiredPos)
       camLook.copy(desiredLook)
       first = false
     } else {
-      const k = Math.min(1, dt * 6)
+      const k = Math.min(1, dt * (insp > 0.05 ? 8 : 6))
       camPos.lerp(desiredPos, k)
       camLook.lerp(desiredLook, k)
     }
     camera.position.copy(camPos)
     camera.lookAt(camLook)
-    camera.fov = (tall ? 60 : 48) + warp * (tall ? 18 : 22)
+    camera.fov = (tall ? 60 : 48) + warp * (tall ? 18 : 22) - insp * 4
     camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
 
-    for (const pl of planets) pl.mesh.rotation.y += dt * pl.spin
-    for (const l of looks) l.setTime(time)
-    // Each destination's galaxy and nebula belong to its stop: they fade as you leave it
     for (let k = 0; k < n; k++) {
-      const near = 1 - Math.min(1, Math.abs(p - k) / 0.75)
+      const pl = planets[k]
+      // Clean horizon distance fade: next planet stays 100% hidden while parked at Stop k, materializing during warp!
+      const distIdx = Math.abs(p - k)
+      const vis = 1 - THREE.MathUtils.smoothstep(distIdx, 0.45, 0.88)
+      pl.root.visible = vis > 0.005
+      if (pl.root.visible) {
+        pl.mesh.rotation.y += dt * (pl.spin + pl.boostState.spinKick)
+        pl.moonPivot.rotation.y += dt * pl.moonSpeed
+        pl.moonMesh.rotation.y += dt * 0.25
+        if (pl.belt) {
+          pl.belt.rotation.z += dt * pl.beltSpeed
+          if (pl.beltMat) pl.beltMat.opacity = vis
+        }
+        // Keep view-space sun vector synced with camera orbit (critical during Inspect mode!)
+        pl.lightV.copy(pl.lightW).transformDirection(camera.matrixWorldInverse).normalize()
+        pl.look.setTime(time)
+        pl.look.setOpacity(vis)
+        pl.look.setBoost(pl.boostState.boost)
+      }
+
+      const near = 1 - Math.min(1, distIdx / 0.75)
       ;(galaxies[k].material as THREE.ShaderMaterial).uniforms.uOpacity.value = near
       if (nebulae[k]) {
         nebulae[k].mat.uniforms.uOpacity.value = near * 0.9 * entry
@@ -444,29 +565,30 @@ export function createVoyage(
       }
     }
 
-    // He crosses to the next planet's side mid-warp, while the project details are hidden,
-    // and slides in from the edge as the voyage arrives
+    // Astronaut steps smoothly out of the frame while inspecting a planet up close
     const cross = f * f * (3 - 2 * f)
     const sx = sideOf(i0) + (sideOf(i1) - sideOf(i0)) * cross
     const ad = tall ? 17 : 15
     const hh = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * ad
     const hw = hh * camera.aspect
     const ax = tall ? -sx * 0.5 : sx * 0.8
-    const out = (1 - entry) * 0.9 * (ax < 0 ? -1 : 1)
-    astro.root.position.set((ax + out + Math.sin(time * 0.3) * 0.04) * hw, ((tall ? 0.47 : 0.45) + Math.sin(time * 0.41) * 0.04) * hh, -ad)
-    // Turned toward the middle of the screen from whichever side he's on
+    const out = (1 - entry + insp * 1.1) * 0.9 * (ax < 0 ? -1 : 1)
+    astro.root.position.set(
+      (ax + out + Math.sin(time * 0.3) * 0.04) * hw,
+      ((tall ? 0.47 : 0.45) + Math.sin(time * 0.41) * 0.04) * hh,
+      -ad,
+    )
     astro.root.rotation.set(Math.sin(time * 0.35) * 0.1, 0.5 - (ax / (tall ? 0.5 : 0.8)) * 0.5, Math.sin(time * 0.27) * 0.08)
     astro.update(time, dt, { x: 0, y: 0 })
-    const at = planets[Math.max(0, Math.min(n - 1, Math.round(p)))]
+    const at = planets[focusIdx]
     astro.root.getWorldPosition(astroWorld)
     sun.target.position.copy(astroWorld)
-    sun.position.copy(astroWorld).addScaledVector(at.light, 20)
+    sun.position.copy(astroWorld).addScaledVector(at.lightW, 20)
     rimLight.target.position.copy(astroWorld)
-    rimLight.position.copy(astroWorld).addScaledVector(rimDir.set(-at.light.x, 0.25, -1).normalize(), 20)
+    rimLight.position.copy(astroWorld).addScaledVector(rimDir.set(-at.lightW.x, 0.25, -1).normalize(), 20)
     rimLight.color.copy(at.atmo)
     for (const g of galaxies) g.rotation.y += dt * 0.03
 
-    // Streaks stretch behind the camera's direction of travel as warp builds
     const len = 0.15 + warp * 26
     for (let i = 0; i < streakCount; i++) {
       const hx = heads[i * 3]
@@ -480,24 +602,20 @@ export function createVoyage(
       linePos[i * 6 + 5] = hz + len
     }
     streakGeo.attributes.position.needsUpdate = true
-    streakMat.opacity = 0.35 + warp * 0.6
+    streakMat.opacity = (0.35 + warp * 0.6) * (1 - insp * 0.45)
 
     renderer.render(scene, camera)
   }
 
-  const loop = (now: number) => {
-    render(now)
-    raf = requestAnimationFrame(loop)
-  }
   const play = () => {
     if (running || !onScreen || document.hidden) return
     running = true
     last = performance.now()
-    raf = requestAnimationFrame(loop)
+    renderer.setAnimationLoop(render)
   }
   const pause = () => {
     running = false
-    cancelAnimationFrame(raf)
+    renderer.setAnimationLoop(null)
   }
 
   const io = new IntersectionObserver(([e]) => {
@@ -511,34 +629,63 @@ export function createVoyage(
   const onPointer = (e: PointerEvent) => {
     pointer.tx = (e.clientX / window.innerWidth - 0.5) * 2
     pointer.ty = -(e.clientY / window.innerHeight - 0.5) * 2
+    if (drag.active && inspecting) {
+      drag.tyaw = THREE.MathUtils.clamp(drag.tyaw - (e.clientX - drag.x) * 0.0085, -1.65, 1.65)
+      drag.tpitch = THREE.MathUtils.clamp(drag.tpitch + (e.clientY - drag.y) * 0.0065, -0.85, 0.85)
+      drag.x = e.clientX
+      drag.y = e.clientY
+    }
+  }
+  const onDown = (e: PointerEvent) => {
+    if (!inspecting) return
+    drag.active = true
+    drag.x = e.clientX
+    drag.y = e.clientY
+  }
+  const onUp = () => {
+    drag.active = false
   }
   const ro = new ResizeObserver(resize)
   ro.observe(canvas)
   resize()
+  bakeAll()
   document.addEventListener("visibilitychange", onVisibility)
   window.addEventListener("pointermove", onPointer, { passive: true })
+  window.addEventListener("pointerdown", onDown, { passive: true })
+  window.addEventListener("pointerup", onUp, { passive: true })
+  window.addEventListener("pointercancel", onUp, { passive: true })
 
   return {
+    pulseArrival,
+    setInspect,
     dispose: () => {
       pause()
+      activeAnims.forEach((a) => a.pause())
+      activeAnims.clear()
       io.disconnect()
       ro.disconnect()
       document.removeEventListener("visibilitychange", onVisibility)
       window.removeEventListener("pointermove", onPointer)
+      window.removeEventListener("pointerdown", onDown)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
       scene.traverse((o) => {
         const m = o as THREE.Mesh
-        m.geometry?.dispose()
+        if (m.geometry && m.geometry !== sharedShardGeo && m.geometry !== sharedDroneGeo && m.geometry !== sharedMoonGeo) {
+          m.geometry.dispose()
+        }
         const mat = m.material as THREE.Material | THREE.Material[] | undefined
         if (Array.isArray(mat)) mat.forEach((x) => x.dispose())
         else mat?.dispose()
       })
-      glow.dispose()
+      sharedShardGeo.dispose()
+      sharedDroneGeo.dispose()
+      sharedMoonGeo.dispose()
       env.dispose()
-      // Torn down mid-bake (e.g. crossing the desktop breakpoint): drop the rest, no warm-up frame
       stopped = true
       baker.dispose()
       nebulaTargets.forEach((t) => t.dispose())
-      looks.forEach((l) => l.dispose())
+      planets.forEach((p) => p.look.dispose())
       renderer.dispose()
     },
   }

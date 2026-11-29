@@ -9,6 +9,7 @@ import {
   useTransform,
   type MotionValue,
 } from "motion/react"
+import { animate, createScope, stagger } from "animejs"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { ArrowUpRight, GitHubIcon } from "./icons"
 import { ProjectPreview } from "./previews"
@@ -136,7 +137,7 @@ function Details({ project }: { project: Project }) {
       <p className="mt-4 max-w-xl text-dim sm:text-lg">{project.summary}</p>
       <ul className="mt-5 space-y-1.5 font-mono text-[13px] text-dim">
         {project.highlights.map((h) => (
-          <li key={h} className="flex gap-2">
+          <li key={h} data-planet-item className="flex gap-2">
             <span className="text-cyan" aria-hidden>
               ▸
             </span>
@@ -146,7 +147,7 @@ function Details({ project }: { project: Project }) {
       </ul>
       <ul className="mt-6 flex flex-wrap gap-2" aria-label="Tech stack">
         {project.stack.map((s) => (
-          <li key={s} className="chip">
+          <li key={s} data-planet-item className="chip">
             {s}
           </li>
         ))}
@@ -294,9 +295,19 @@ function Voyage({ wide }: { wide: boolean }) {
   const warpLabel = useTransform(warp, (v) => smoothstep(0.25, 0.65, v))
   const [active, setActive] = useState(0)
   const [next, setNext] = useState(1)
+  const [inspecting, setInspecting] = useState(false)
+  const sceneRef = useRef<VoyageScene | null>(null)
 
   useMotionValueEvent(route, "change", (v) => {
-    setActive(Math.round(v))
+    const idx = Math.round(v)
+    setActive((prev) => {
+      if (prev !== idx) {
+        setInspecting(false)
+        sceneRef.current?.setInspect(false)
+        sceneRef.current?.pulseArrival(idx)
+      }
+      return idx
+    })
     setNext(Math.min(n - 1, Math.floor(v) + 1))
   })
   // The background galaxy steps back and joins the jump while the voyage owns the screen
@@ -334,15 +345,52 @@ function Voyage({ wide }: { wide: boolean }) {
           read: () => ({ p: route.get(), warp: warp.get(), entry: entry.get() }),
           onReady: () => bootDone("voyage"),
         })
+        sceneRef.current = scene
         // Without WebGL there is nothing to wait for
         if (!scene) bootDone("voyage")
       })
       .catch(() => bootDone("voyage"))
     return () => {
       cancelled = true
+      sceneRef.current = null
       scene?.dispose()
     }
   }, [route, warp, entry, wide])
+
+  // Sync interactive close-up planet inspection & Esc shortcut
+  useEffect(() => {
+    sceneRef.current?.setInspect(inspecting)
+    if (!inspecting) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInspecting(false)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [inspecting])
+
+  // anime.js v4 staggered telemetry arrival whenever a new planet destination locks in
+  useEffect(() => {
+    const el = stage.current
+    if (!el || inspecting) return
+    const scope = createScope({
+      root: stage,
+      mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" },
+    }).add((self) => {
+      if (self?.matches.reduce) return
+      const activeCard = el.querySelector<HTMLElement>(`[data-dest="${active}"]`)
+      if (!activeCard) return
+      const items = activeCard.querySelectorAll("[data-planet-item]")
+      if (!items.length) return
+      animate(items, {
+        opacity: [0.35, 1],
+        y: [10, 0],
+        duration: 420,
+        delay: stagger(32),
+        ease: "outExpo",
+      })
+    })
+    return () => scope.revert()
+  }, [active, inspecting])
 
   const travelTo = (i: number) => {
     const el = track.current
@@ -362,21 +410,33 @@ function Voyage({ wide }: { wide: boolean }) {
     <div ref={track} className="relative" style={{ height: `${(n + TAIL) * 100}svh` }}>
       {/* svh: the small viewport, so phone address bars never hide the rail */}
       <div ref={stage} className="sticky top-0 h-svh overflow-hidden">
-        <canvas ref={canvasRef} aria-hidden className="absolute inset-0 h-full w-full" />
+        <canvas
+          ref={canvasRef}
+          aria-hidden
+          className={`absolute inset-0 h-full w-full ${inspecting ? "cursor-grab active:cursor-grabbing" : ""}`}
+        />
         {/* On tall screens the project sits under the planet; darken that half for reading */}
-        {!wide && (
+        {!wide && !inspecting && (
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[72%] bg-gradient-to-t from-void via-void/85 to-transparent" />
         )}
         {/* Edge falloff keeps text readable against bright planets */}
-        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_70%_at_50%_50%,transparent_40%,rgb(3_4_9/0.55)_100%)]" />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_70%_at_50%_50%,transparent_40%,rgb(3_4_9/0.55)_100%)] transition-opacity duration-500"
+          style={{ opacity: inspecting ? 0.25 : 1 }}
+        />
 
-        {projects.map((p, i) => (
-          <Destination key={p.code} project={p} index={i} route={route} entry={entry} onFocusTravel={onFocusTravel} wide={wide} />
-        ))}
+        <div className="transition-opacity duration-500" style={{ opacity: inspecting ? 0 : 1, pointerEvents: inspecting ? "none" : undefined }}>
+          {projects.map((p, i) => (
+            <div key={p.code} data-dest={i}>
+              <Destination project={p} index={i} route={route} entry={entry} onFocusTravel={onFocusTravel} wide={wide} />
+            </div>
+          ))}
+        </div>
 
         {/* HUD */}
-        <div aria-hidden className="gutter pointer-events-none absolute inset-x-0 top-20 flex items-center justify-between">
-          <p className="label">
+        <div className="gutter pointer-events-none absolute inset-x-0 top-20 flex items-center justify-between gap-3">
+          <p aria-hidden className="label">
             <span className="hidden sm:inline">
               Voyage <span className="text-cyan">//</span>{" "}
             </span>
@@ -385,9 +445,24 @@ function Voyage({ wide }: { wide: boolean }) {
               {String(active + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}
             </span>
           </p>
-          <p className="label">
-            Planet <span className="text-ink">{current.planet.name}</span>
-          </p>
+          <div className="pointer-events-auto flex items-center gap-3">
+            <p aria-hidden className="label hidden sm:block">
+              Planet <span className="text-ink">{current.planet.name}</span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setInspecting((v) => !v)}
+              aria-pressed={inspecting}
+              className={`label flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-[10px] backdrop-blur-md transition-colors ${
+                inspecting
+                  ? "border-cyan/70 bg-cyan/15 text-ink"
+                  : "border-line bg-void/65 text-dim hover:border-cyan/50 hover:text-ink"
+              }`}
+            >
+              <span className={`size-1.5 rounded-full ${inspecting ? "bg-cyan" : "bg-white/50"}`} />
+              {inspecting ? "Exit orbit · drag to spin" : "Inspect planet"}
+            </button>
+          </div>
         </div>
 
         <motion.p

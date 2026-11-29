@@ -1,15 +1,63 @@
-import { useState } from "react"
-import { AnimatePresence, motion } from "motion/react"
+import { useEffect, useRef, useState } from "react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { CheckIcon, CopyIcon, FacebookIcon, GitHubIcon, MailIcon } from "./icons"
 import { Magnetic } from "./fx/Magnetic"
 import { galaxyBus } from "../three/bus"
+import type { DioramaFinish, OutpostDiorama } from "../three/diorama"
 import { profile } from "../data/content"
+
+const FINISHES: { id: DioramaFinish; label: string }[] = [
+  { id: "miniature", label: "Miniature" },
+  { id: "blueprint", label: "Blueprint" },
+  { id: "pixel", label: "Pixel" },
+]
 
 export function Contact() {
   const [copied, setCopied] = useState(false)
+  const [finish, setFinish] = useState<DioramaFinish>("miniature")
+  const [fallback, setFallback] = useState(false)
+  const [pings, setPings] = useState(0)
+  const dioramaHost = useRef<HTMLDivElement>(null)
+  const dioramaRef = useRef<OutpostDiorama | null>(null)
+  const reduce = useReducedMotion()
+
+  useEffect(() => {
+    let cancelled = false
+    let mounted: OutpostDiorama | null = null
+    import("../three/diorama")
+      .then(({ mountOutpostDiorama }) => {
+        if (cancelled || !dioramaHost.current) return
+        mounted = mountOutpostDiorama(dioramaHost.current, { reduce: !!reduce, initialFinish: finish })
+        if (!mounted) {
+          setFallback(true)
+          return
+        }
+        dioramaRef.current = mounted
+      })
+      .catch(() => {
+        if (!cancelled) setFallback(true)
+      })
+    return () => {
+      cancelled = true
+      dioramaRef.current = null
+      mounted?.dispose()
+    }
+    // Mount once per reduced-motion preference; finish updates live without rebuilding WebGL
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reduce])
+
+  useEffect(() => {
+    dioramaRef.current?.setFinish(finish)
+  }, [finish])
+
+  const triggerUplink = () => {
+    dioramaRef.current?.transmit()
+    setPings((n) => n + 1)
+  }
 
   const copy = async () => {
+    triggerUplink()
     try {
       await navigator.clipboard.writeText(profile.email)
       setCopied(true)
@@ -23,80 +71,145 @@ export function Contact() {
     <section id="contact" className="gutter relative scroll-mt-16 py-24 sm:py-32">
       <SectionHeading title="Contact" note="Email is the best way to reach me. GitHub and Facebook are below." />
 
-      <motion.div {...reveal} className="panel brackets relative overflow-hidden rounded-2xl">
-        <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-faint sm:px-9">
-          <span className="text-cyan">$</span> ping karl --channel=secure
-          <br />
-          <span className="text-signal">&gt;</span> reply received · open to internships, freelance and full-time roles
-        </div>
+      <div className="grid items-stretch gap-6 lg:grid-cols-12">
+        <motion.div {...reveal} className="panel brackets relative flex flex-col justify-between overflow-hidden rounded-2xl lg:col-span-7">
+          <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-faint sm:px-9">
+            <span className="text-cyan">$</span> ping karl --channel=secure
+            <br />
+            <span className="text-signal">&gt;</span> reply received · open to internships, freelance and full-time roles
+          </div>
 
-        <div className="p-6 sm:p-9">
-          <p className="max-w-2xl text-2xl leading-snug font-semibold tracking-tight sm:text-4xl">
-            Have a project or an opportunity in mind? <span className="text-dim">I'd be glad to hear about it.</span>
-          </p>
+          <div className="flex flex-1 flex-col justify-between p-6 sm:p-9">
+            <div>
+              <p className="max-w-2xl text-2xl leading-snug font-semibold tracking-tight sm:text-4xl">
+                Have a project or an opportunity in mind? <span className="text-dim">I'd be glad to hear about it.</span>
+              </p>
 
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <Magnetic className="min-w-0">
-              <a
-                href={`mailto:${profile.email}`}
-                onPointerEnter={() => galaxyBus.warp(0.55)}
-                onPointerLeave={() => galaxyBus.warp(0)}
-                onFocus={() => galaxyBus.warp(0.55)}
-                onBlur={() => galaxyBus.warp(0)}
-                className="flex min-h-12 min-w-0 items-center gap-3 rounded-full bg-ink px-6 font-semibold text-void shadow-[0_0_40px_rgba(103,232,249,0.25)] transition-[opacity,box-shadow] hover:shadow-[0_0_60px_rgba(103,232,249,0.45)]"
-              >
-                <MailIcon className="shrink-0" />
-                <span className="truncate max-sm:hidden">{profile.email}</span>
-                <span className="sm:hidden">Email me</span>
-              </a>
-            </Magnetic>
-            <button
-              type="button"
-              onClick={copy}
-              className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={copied ? "done" : "copy"}
-                  className="flex items-center gap-2"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.15 }}
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <Magnetic className="min-w-0">
+                  <a
+                    href={`mailto:${profile.email}`}
+                    onPointerEnter={() => {
+                      galaxyBus.warp(0.55)
+                      triggerUplink()
+                    }}
+                    onPointerLeave={() => galaxyBus.warp(0)}
+                    onFocus={() => {
+                      galaxyBus.warp(0.55)
+                      triggerUplink()
+                    }}
+                    onBlur={() => galaxyBus.warp(0)}
+                    className="flex min-h-12 min-w-0 items-center gap-3 rounded-full bg-ink px-6 font-semibold text-void shadow-[0_0_40px_rgba(103,232,249,0.25)] transition-[opacity,box-shadow] hover:shadow-[0_0_60px_rgba(103,232,249,0.45)]"
+                  >
+                    <MailIcon className="shrink-0" />
+                    <span className="truncate max-sm:hidden">{profile.email}</span>
+                    <span className="sm:hidden">Email me</span>
+                  </a>
+                </Magnetic>
+                <button
+                  type="button"
+                  onClick={copy}
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
                 >
-                  {copied ? <CheckIcon className="text-signal" /> : <CopyIcon />}
-                  {copied ? "Copied" : "Copy email"}
-                </motion.span>
-              </AnimatePresence>
-            </button>
-            <span role="status" className="sr-only">
-              {copied ? "Email address copied to clipboard" : ""}
-            </span>
-            <p className="font-mono text-[13px] break-all text-dim sm:hidden">{profile.email}</p>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={copied ? "done" : "copy"}
+                      className="flex items-center gap-2"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.15 }}
+                    >
+                      {copied ? <CheckIcon className="text-signal" /> : <CopyIcon />}
+                      {copied ? "Copied" : "Copy email"}
+                    </motion.span>
+                  </AnimatePresence>
+                </button>
+                <span role="status" className="sr-only">
+                  {copied ? "Email address copied to clipboard" : ""}
+                </span>
+                <p className="font-mono text-[13px] break-all text-dim sm:hidden">{profile.email}</p>
+              </div>
+            </div>
+
+            <div className="mt-8 flex flex-wrap gap-3 border-t border-line pt-6">
+              <a
+                href={profile.facebook}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
+              >
+                <FacebookIcon width={16} height={16} /> Facebook
+                <span className="sr-only"> (opens in new tab)</span>
+              </a>
+              <a
+                href={profile.github}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
+              >
+                <GitHubIcon width={16} height={16} /> GitHub
+                <span className="sr-only"> (opens in new tab)</span>
+              </a>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Interactive 3D Miniature Diorama — Orbital Uplink Outpost */}
+        <motion.div
+          {...reveal}
+          transition={{ ...reveal.transition, delay: 0.08 }}
+          className="panel brackets relative flex flex-col overflow-hidden rounded-2xl lg:col-span-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+            <p className="label flex items-center gap-2 text-[10px]">
+              <span className="size-1.5 rounded-full bg-cyan" />
+              Orbital Outpost
+            </p>
+            <div role="group" aria-label="Diorama finish" className="flex items-center gap-1 rounded-full border border-line bg-void/60 p-0.5">
+              {FINISHES.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFinish(f.id)}
+                  aria-pressed={finish === f.id}
+                  className={`rounded-full px-2.5 py-1 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${
+                    finish === f.id ? "bg-cyan/20 text-ink" : "text-faint hover:text-dim"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="mt-8 flex flex-wrap gap-3 border-t border-line pt-6">
-            <a
-              href={profile.facebook}
-              target="_blank"
-              rel="noreferrer"
-              className="flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
-            >
-              <FacebookIcon width={16} height={16} /> Facebook
-              <span className="sr-only"> (opens in new tab)</span>
-            </a>
-            <a
-              href={profile.github}
-              target="_blank"
-              rel="noreferrer"
-              className="flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
-            >
-              <GitHubIcon width={16} height={16} /> GitHub
-              <span className="sr-only"> (opens in new tab)</span>
-            </a>
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Trigger orbital uplink transmission in the 3D miniature diorama"
+            onClick={triggerUplink}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                triggerUplink()
+              }
+            }}
+            className="relative aspect-[4/3] w-full flex-1 cursor-pointer select-none focus-visible:outline-none lg:min-h-[300px]"
+          >
+            <div ref={dioramaHost} className="absolute inset-0" />
+            {fallback && (
+              <div className="grid h-full place-items-center p-6 text-center font-mono text-xs text-dim">
+                Orbital Uplink Outpost · WebGL preview unavailable
+              </div>
+            )}
           </div>
-        </div>
-      </motion.div>
+
+          <div className="flex items-center justify-between border-t border-line px-5 py-3 font-mono text-[10px] tracking-[0.16em] text-faint uppercase">
+            <span>{reduce ? "Static diorama view" : "Tap outpost to transmit"}</span>
+            <span className="text-cyan">{pings > 0 ? `TX #${String(pings).padStart(2, "0")}` : "3D · LIVE"}</span>
+          </div>
+        </motion.div>
+      </div>
     </section>
   )
 }
