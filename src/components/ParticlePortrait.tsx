@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import * as THREE from "three"
 import { GPUComputationRenderer, type Variable } from "three/addons/misc/GPUComputationRenderer.js"
@@ -246,6 +246,7 @@ void main() {
 export function ParticlePortrait({ src, active, instant = false }: { src: string; active: boolean; instant?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const reduce = useReducedMotion()
+  const [fallback, setFallback] = useState(false)
   // Built while the loader is still up, so the hand-off from the intro only has to start it: `active` starts the
   // fly-in, and switching it off again (a replayed intro) clears the sky and sets up a fresh one
   const activeRef = useRef(active)
@@ -256,7 +257,13 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const canvas = ref.current
     if (!canvas) return
     const coarse = window.matchMedia("(pointer: coarse)").matches
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !coarse, powerPreference: "high-performance" })
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !coarse, powerPreference: "high-performance" })
+    } catch {
+      setFallback(true)
+      return
+    }
     renderer.setClearColor(0x000000, 0)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2))
     const scene = new THREE.Scene()
@@ -305,6 +312,7 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
 
     const build = () => {
       const rect = canvas.getBoundingClientRect()
+      if (rect.width < 2 || rect.height < 2) return
       w = rect.width
       h = rect.height
       renderer.setSize(w, h, false)
@@ -329,6 +337,7 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       const gap = Math.max(2.2, drawH / (wide ? 330 : 220))
       const cols = Math.round(drawW / gap)
       const rows = Math.round(drawH / gap)
+      if (cols < 1 || rows < 1) return
       const unit = drawH / UNITS
       uniforms.uUnit.value = unit
       uniforms.uSizeScale.value = renderer.getPixelRatio() * camera.position.z
@@ -584,6 +593,18 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
   }, [src, reduce, instant])
 
   useEffect(() => cue.current(active), [active])
+
+  if (fallback)
+    return (
+      <img
+        src={src}
+        alt=""
+        aria-hidden
+        className={`pointer-events-none absolute top-[8%] left-1/2 z-[32] h-[58%] w-auto max-w-[92%] -translate-x-1/2 object-contain transition-opacity duration-700 lg:top-[4%] lg:left-[62%] lg:h-[86%] ${
+          active ? "opacity-90" : "opacity-0"
+        }`}
+      />
+    )
 
   // In front of the intro film, which plays on behind the page as it arrives
   return <canvas ref={ref} aria-hidden className="pointer-events-none absolute inset-0 z-[32] h-full w-full" />

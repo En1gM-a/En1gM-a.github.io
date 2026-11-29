@@ -10,6 +10,7 @@ import { Skills } from "./components/Skills"
 import { Projects } from "./components/Projects"
 import { Contact } from "./components/Contact"
 import { BlackHole } from "./components/BlackHole"
+import { ArrowUp } from "./components/icons"
 import { preloadHoleFilm } from "./components/hole"
 import { WarpJump } from "./components/WarpJump"
 import { STAGE, useIntro } from "./hooks/useIntro"
@@ -77,13 +78,13 @@ export default function App() {
       <motion.footer
         onViewportEnter={reduce ? undefined : preloadHoleFilm}
         viewport={{ once: true, margin: "3000px" }}
-        className="gutter flex flex-col gap-3 border-t border-line py-8 font-mono text-xs text-faint sm:flex-row sm:items-center sm:justify-between"
+        className="gutter flex flex-col gap-3 border-t border-line bg-void/55 py-7 font-mono text-xs text-dim backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between"
       >
         <p>
           © {new Date().getFullYear()} {profile.name} <span className="text-cyan">//</span> Transmission end
         </p>
-        <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center hover:text-ink">
-          Back to orbit ↑
+        <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center gap-1.5 transition-colors hover:text-ink">
+          Back to orbit <ArrowUp width={14} height={14} />
         </a>
       </motion.footer>
       {falling && <BlackHole onBlackout={restart} onDone={() => setFalling(false)} />}

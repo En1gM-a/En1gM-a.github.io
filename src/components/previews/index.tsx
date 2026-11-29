@@ -49,7 +49,7 @@ export function ProjectPreview({ kind, play }: { kind: PreviewKind; play: boolea
   switch (kind) {
     case "sugbo":
       return (
-        <BrowserFrame url="sugbo-now · in development">
+        <BrowserFrame url="sugbonow.vercel.app">
           <Demo src={sugbo} poster={sugboPoster} play={play} />
         </BrowserFrame>
       )

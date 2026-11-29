@@ -68,12 +68,12 @@ export function Contact() {
   }
 
   return (
-    <section id="contact" className="gutter relative scroll-mt-16 py-24 sm:py-32">
+    <section id="contact" className="gutter relative scroll-mt-16 py-20 sm:py-26">
       <SectionHeading title="Contact" note="Email is the best way to reach me. GitHub and Facebook are below." />
 
       <div className="grid items-stretch gap-6 lg:grid-cols-12">
         <motion.div {...reveal} className="panel brackets relative flex flex-col justify-between overflow-hidden rounded-2xl lg:col-span-7">
-          <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-faint sm:px-9">
+          <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-dim sm:px-9">
             <span className="text-cyan">$</span> ping karl --channel=secure
             <br />
             <span className="text-signal">&gt;</span> reply received · open to internships, freelance and full-time roles
@@ -81,7 +81,7 @@ export function Contact() {
 
           <div className="flex flex-1 flex-col justify-between p-6 sm:p-9">
             <div>
-              <p className="max-w-2xl text-2xl leading-snug font-semibold tracking-tight sm:text-4xl">
+              <p className="max-w-2xl text-2xl leading-snug font-semibold tracking-tight text-balance sm:text-4xl">
                 Have a project or an opportunity in mind? <span className="text-dim">I'd be glad to hear about it.</span>
               </p>
 
@@ -89,17 +89,18 @@ export function Contact() {
                 <Magnetic className="min-w-0">
                   <a
                     href={`mailto:${profile.email}`}
+                    onClick={triggerUplink}
                     onPointerEnter={() => {
                       galaxyBus.warp(0.55)
-                      triggerUplink()
+                      dioramaRef.current?.transmit()
                     }}
                     onPointerLeave={() => galaxyBus.warp(0)}
                     onFocus={() => {
                       galaxyBus.warp(0.55)
-                      triggerUplink()
+                      dioramaRef.current?.transmit()
                     }}
                     onBlur={() => galaxyBus.warp(0)}
-                    className="flex min-h-12 min-w-0 items-center gap-3 rounded-full bg-ink px-6 font-semibold text-void shadow-[0_0_40px_rgba(103,232,249,0.25)] transition-[opacity,box-shadow] hover:shadow-[0_0_60px_rgba(103,232,249,0.45)]"
+                    className="flex min-h-12 min-w-0 items-center gap-3 rounded-full bg-ink px-6 font-semibold text-void shadow-[0_10px_28px_-8px_rgba(103,232,249,0.36),0_4px_12px_rgba(3,4,9,0.65)] transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-[0_14px_34px_-8px_rgba(103,232,249,0.5),0_6px_16px_rgba(3,4,9,0.75)]"
                   >
                     <MailIcon className="shrink-0" />
                     <span className="truncate max-sm:hidden">{profile.email}</span>
@@ -109,7 +110,7 @@ export function Contact() {
                 <button
                   type="button"
                   onClick={copy}
-                  className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-line px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/5"
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-white/20 bg-void/40 px-5 text-sm transition-colors hover:border-cyan/50 hover:bg-white/5"
                 >
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.span
@@ -166,15 +167,15 @@ export function Contact() {
               <span className="size-1.5 rounded-full bg-cyan" />
               Orbital Outpost
             </p>
-            <div role="group" aria-label="Diorama finish" className="flex items-center gap-1 rounded-full border border-line bg-void/60 p-0.5">
+            <div role="group" aria-label="Diorama finish" className="flex items-center gap-1 rounded-full border border-line bg-void/70 p-0.5">
               {FINISHES.map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setFinish(f.id)}
                   aria-pressed={finish === f.id}
-                  className={`rounded-full px-2.5 py-1 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${
-                    finish === f.id ? "bg-cyan/20 text-ink" : "text-faint hover:text-dim"
+                  className={`min-h-8 rounded-full border px-3 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${
+                    finish === f.id ? "border-cyan/45 bg-cyan/20 text-ink" : "border-transparent text-dim hover:text-ink"
                   }`}
                 >
                   {f.label}
@@ -194,7 +195,7 @@ export function Contact() {
                 triggerUplink()
               }
             }}
-            className="relative aspect-[4/3] w-full flex-1 cursor-pointer select-none focus-visible:outline-none lg:min-h-[300px]"
+            className="relative aspect-[4/3] w-full flex-1 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan focus-visible:ring-inset lg:min-h-[300px]"
           >
             {/* Subtle dark stage scrim isolates the sunlit miniature outpost cleanly from the starry nebula behind */}
             <div
@@ -209,9 +210,9 @@ export function Contact() {
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-line px-5 py-3 font-mono text-[10px] tracking-[0.16em] text-faint uppercase">
+          <div className="flex items-center justify-between border-t border-line px-5 py-3 font-mono text-[10px] tracking-[0.16em] text-dim uppercase">
             <span>{reduce ? "Static diorama view" : "Tap outpost to transmit"}</span>
-            <span className="text-cyan">{pings > 0 ? `TX #${String(pings).padStart(2, "0")}` : "3D · LIVE"}</span>
+            <span className="text-cyan tabular-nums">{pings > 0 ? `TX #${String(pings).padStart(2, "0")}` : "3D · LIVE"}</span>
           </div>
         </motion.div>
       </div>

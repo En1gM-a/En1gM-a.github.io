@@ -3,6 +3,7 @@ import { motion, useReducedMotion, useScroll, useTransform, type MotionValue } f
 import { SectionHeading, reveal } from "./SectionHeading"
 import { Counter } from "./fx/Counter"
 import { useTilt } from "./fx/useTilt"
+import { RotateIcon } from "./icons"
 import { profile, stats } from "../data/content"
 
 function Rich({ text }: { text: string }) {
@@ -39,7 +40,7 @@ function Statement() {
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.9", "end 0.5"] })
   const words = profile.statement.split(" ")
   return (
-    <p ref={ref} className="max-w-5xl text-[clamp(30px,5.2vw,68px)] leading-[1.08] font-bold tracking-tight">
+    <p ref={ref} className="max-w-5xl text-[clamp(30px,4.8vw,64px)] leading-[1.08] font-bold tracking-tight text-balance drop-shadow-[0_2px_18px_rgba(3,4,9,0.85)]">
       <span className="sr-only">{profile.statement}</span>
       {reduce
         ? <span aria-hidden>{profile.statement}</span>
@@ -172,9 +173,9 @@ function CrewCard() {
         type="button"
         onClick={() => setFlipped((f) => !f)}
         aria-pressed={flipped}
-        className="label mx-auto mt-5 flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-dim transition-colors hover:border-cyan/50 hover:text-ink"
+        className="label mx-auto mt-5 flex min-h-11 items-center gap-2 rounded-full border border-white/20 bg-void/65 px-5 text-dim backdrop-blur-md transition-colors hover:border-cyan/50 hover:text-ink"
       >
-        <span aria-hidden>↻</span> {flipped ? "Show ID" : "Flip card"}
+        <RotateIcon width={14} height={14} /> {flipped ? "Show ID" : "Flip card"}
       </button>
     </div>
   )
@@ -182,21 +183,21 @@ function CrewCard() {
 
 export function About() {
   return (
-    <section id="about" className="gutter relative scroll-mt-16 py-24 sm:py-32">
+    <section id="about" className="gutter relative scroll-mt-16 py-20 sm:py-28">
       <SectionHeading title="About" note="BS Computer Engineering student and full-stack developer, open to internships, freelance and full-time roles." />
 
       <Statement />
 
-      <div className="mt-16 grid items-start gap-10 lg:mt-24 lg:grid-cols-12 lg:gap-12">
+      <div className="mt-14 grid items-start gap-10 lg:mt-20 lg:grid-cols-12 lg:gap-12">
         <motion.div {...reveal} className="panel rounded-2xl p-6 sm:p-9 lg:col-span-7">
-          <div className="space-y-5 text-[17px] leading-relaxed text-dim sm:text-lg">
+          <div className="max-w-[66ch] space-y-5 text-[17px] leading-relaxed text-dim sm:text-lg">
             {profile.bio.map((p) => (
               <p key={p.slice(0, 24)}>
                 <Rich text={p} />
               </p>
             ))}
           </div>
-          <dl className="mt-8 grid gap-x-6 gap-y-3 border-t border-line pt-6 font-mono text-[13px] sm:grid-cols-2">
+          <dl className="mt-8 grid gap-x-8 gap-y-3 border-t border-line pt-6 font-mono text-[13px] sm:grid-cols-2">
             {[
               ["Studying", "BS Computer Engineering"],
               ["Focus", "Full-stack · web, mobile, desktop"],
@@ -204,7 +205,7 @@ export function About() {
               ["Status", "Open to opportunities"],
             ].map(([k, v]) => (
               <div key={k} className="flex gap-3">
-                <dt className="w-24 shrink-0 text-faint uppercase">{k}</dt>
+                <dt className="w-20 shrink-0 text-faint uppercase">{k}</dt>
                 <dd className="text-ink">{v}</dd>
               </div>
             ))}

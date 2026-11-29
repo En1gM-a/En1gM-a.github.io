@@ -78,25 +78,30 @@ function cloudTexture(color: THREE.Color) {
   return t
 }
 
-/** A small spiral galaxy for each destination's sky */
+/** A small spiral galaxy for each destination's sky, with a warm bulge and pink star-forming knots */
 function miniGalaxy(count: number, inner: THREE.Color, outer: THREE.Color, uSize: number) {
   const pos = new Float32Array(count * 3)
   const col = new Float32Array(count * 3)
   const scl = new Float32Array(count)
+  const warm = new THREE.Color("#fff3dc")
+  const knot = new THREE.Color("#f472b6")
   const tmp = new THREE.Color()
   for (let i = 0; i < count; i++) {
     const r = Math.pow(Math.random(), 1.4) * 9
     const branch = ((i % 3) / 3) * Math.PI * 2
-    const spin = r * 0.9
+    const spin = r * 0.92
     const jitter = () => Math.pow(Math.random(), 2.5) * (Math.random() < 0.5 ? 1 : -1) * 0.5 * (r + 0.4)
     pos[i * 3] = Math.cos(branch + spin) * r + jitter()
     pos[i * 3 + 1] = jitter() * 0.35
     pos[i * 3 + 2] = Math.sin(branch + spin) * r + jitter()
-    tmp.copy(inner).lerp(outer, Math.min(1, r / 9))
+    const t = Math.min(1, r / 9)
+    if (t < 0.16) tmp.copy(warm).lerp(inner, t / 0.16)
+    else if (t < 0.8 && Math.random() < 0.1) tmp.copy(knot).lerp(inner, 0.35)
+    else tmp.copy(inner).lerp(outer, (t - 0.16) / 0.84)
     col[i * 3] = tmp.r
     col[i * 3 + 1] = tmp.g
     col[i * 3 + 2] = tmp.b
-    scl[i] = 0.5 + Math.random()
+    scl[i] = 0.5 + Math.random() * 1.15
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3))
@@ -376,9 +381,17 @@ export function createVoyage(
 
   // Progressive baking: bake Planet 0 immediately so boot finishes 3x faster, then lazily bake Planets 1..n-1
   const baker = createPlanetBaker(renderer, { mobile })
-  const nebulaPalettes = palettes.map((pal) => {
+  // Give each planet's Hubble cloud a contrasting ionized filament hue so the voyage sky reads multi-banded
+  const VOYAGE_ACCENTS = [0xa855f7, 0x38bdf8, 0xf472b6, 0x22d3ee, 0x6366f1, 0xfbbf24]
+  const nebulaPalettes = palettes.map((pal, i) => {
     const h = (c: string) => parseInt(c.slice(1), 16)
-    return [h(pal.atmo), h(pal.c), h(pal.b), h(pal.c)] as [number, number, number, number]
+    return [h(pal.atmo), h(pal.c), h(pal.b), h(pal.c), VOYAGE_ACCENTS[i % VOYAGE_ACCENTS.length]] as [
+      number,
+      number,
+      number,
+      number,
+      number,
+    ]
   })
   let nebulaTargets: THREE.WebGLRenderTarget[] = []
   let hurry = false
@@ -670,6 +683,7 @@ export function createVoyage(
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onUp)
       scene.traverse((o) => {
+        if (o.userData.sharedSuit) return
         const m = o as THREE.Mesh
         if (m.geometry && m.geometry !== sharedShardGeo && m.geometry !== sharedDroneGeo && m.geometry !== sharedMoonGeo) {
           m.geometry.dispose()

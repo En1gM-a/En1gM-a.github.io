@@ -237,30 +237,32 @@ export function createProps(
   }
   camera.add(hemi, key, key.target, rim, rim.target)
 
-  // Gas clouds: baked once, then billowing slowly; they slide up the screen at a crawl as the page scrolls
-  // Kept to the edges and corners, clear of the text columns and the portrait
+  // Gas clouds: baked once with rich Hubble/JWST multi-band palettes, billowing slowly across the open sky
   const cloudSpecs: { x: number; y: number; size: number; tint: number; alpha: number }[] = mobile
     ? [
-        { x: 1.1, y: -0.42, size: 1.0, tint: 0, alpha: 0.6 }, // hero, top-right corner
-        { x: -1.15, y: 0.62, size: 0.9, tint: 1, alpha: 0.45 }, // hero, bottom-left corner
-        { x: 1.05, y: 1.0, size: 1.0, tint: 2, alpha: 0.55 },
-        { x: 1.05, y: 1.85, size: 1.05, tint: 1, alpha: 0.6 },
+        { x: 1.08, y: -0.44, size: 0.96, tint: 0, alpha: 0.42 }, // hero, top-right corner
+        { x: -1.12, y: 0.60, size: 0.9, tint: 1, alpha: 0.36 }, // hero, bottom-left corner
+        { x: 1.06, y: 1.04, size: 0.98, tint: 3, alpha: 0.4 }, // about/skills
+        { x: -1.08, y: 1.54, size: 0.92, tint: 2, alpha: 0.36 }, // skills/projects
+        { x: 1.05, y: 1.94, size: 0.98, tint: 1, alpha: 0.42 }, // contact
       ]
     : [
-        { x: 1.0, y: -0.28, size: 1.35, tint: 0, alpha: 0.9 }, // hero, top right, behind the astronaut
-        { x: -1.08, y: 0.6, size: 1.05, tint: 1, alpha: 0.6 }, // hero, bottom-left corner
-        { x: 0.92, y: 0.98, size: 1.25, tint: 2, alpha: 0.8 }, // about and skills, right
-        { x: -1.1, y: 0.75, size: 1.0, tint: 0, alpha: 0.45 }, // about, left edge below the text
-        { x: 0.95, y: 1.85, size: 1.35, tint: 1, alpha: 0.85 }, // contact, right
-        { x: -0.98, y: 2.3, size: 1.15, tint: 2, alpha: 0.6 }, // contact, bottom left
+        { x: 0.98, y: -0.26, size: 1.38, tint: 0, alpha: 0.7 }, // hero, top right behind the astronaut (Carina teal/gold/magenta)
+        { x: -1.04, y: 0.56, size: 1.18, tint: 1, alpha: 0.62 }, // hero, lower-left (Orion sapphire/rose/cyan)
+        { x: -0.92, y: -0.56, size: 1.02, tint: 3, alpha: 0.44 }, // hero/about, upper-left (Rosette violet/cyan)
+        { x: 0.94, y: 0.98, size: 1.34, tint: 2, alpha: 0.68 }, // about & skills, right (Eagle cyan/coral/violet)
+        { x: -1.02, y: 0.84, size: 1.16, tint: 3, alpha: 0.56 }, // about/skills, left edge
+        { x: 0.96, y: 1.84, size: 1.38, tint: 1, alpha: 0.72 }, // contact, right
+        { x: -0.98, y: 2.24, size: 1.22, tint: 0, alpha: 0.6 }, // contact, bottom left
       ]
   let baked: THREE.WebGLRenderTarget[] = []
   const ready = bakeNebulae(
     renderer,
     [
-      [0x1f7f8a, 0xe39445, 0x6e3218, 0xffd7a0], // pillars: teal gas, amber and rust dust
-      [0x3157c8, 0xe0609e, 0x5b2a6e, 0xffe2f2], // cluster: blue gas, pink and violet dust
-      [0x22a3b6, 0xf2b24c, 0x5a2b12, 0xfff0c8], // gold: cyan gas, gold dust
+      [0x14b8a6, 0xf59e0b, 0x4a1d6b, 0xffe8c2, 0xe879f9], // Carina: teal O-III gas, gold dust, violet depth, magenta veil
+      [0x2563eb, 0xf43f5e, 0x3b1764, 0xdbeafe, 0x22d3ee], // Orion: sapphire gas, H-alpha rose dust, plum shadow, cyan rim
+      [0x06b6d4, 0xfb923c, 0x1e1b4b, 0xfef08a, 0xa855f7], // Eagle: cyan gas, coral-amber dust, indigo depth, violet veil
+      [0x7c3aed, 0xec4899, 0x172554, 0xa5f3fc, 0x38bdf8], // Rosette: royal violet gas, fuchsia dust, midnight blue, sapphire glow
     ],
     mobile ? 512 : 768,
   ).then((targets) => {
@@ -280,10 +282,10 @@ export function createProps(
   })
 
   // Bright stars with diffraction spikes, mostly toward the edges
-  const SPIKES = mobile ? 28 : 60
+  const SPIKES = mobile ? 34 : 76
   const spikeBase = new Float32Array(SPIKES * 3)
   const spikeColor = new Float32Array(SPIKES * 3)
-  const tints = [0xcfe6ff, 0xcfe6ff, 0xffffff, 0xffc58a, 0xff8a6a]
+  const tints = [0x9ec5ff, 0xcfe6ff, 0xffffff, 0xffe2a8, 0xff9a7a, 0xe9d5ff]
   for (let i = 0; i < SPIKES; i++) {
     const edge = Math.random() < 0.7
     spikeBase[i * 3] = edge ? (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.45) : Math.random() * 2 - 1
@@ -624,7 +626,7 @@ export function createProps(
       for (const c of clouds) {
         const y = c.y - pan * 0.14
         c.m.position.set(c.x * cloudHalfH * aspect, -y * cloudHalfH * 2, -CLOUD_DEPTH)
-        const s = c.size * cloudHalfH * 2 * (aspect < 1 ? 1.25 : 1)
+        const s = c.size * cloudHalfH * 2 * (aspect < 1 ? 1.04 : 1)
         c.m.scale.set(s, s, 1)
         c.mat.uniforms.uTime.value += dt
         c.mat.uniforms.uOpacity.value = c.alpha * fade
@@ -710,6 +712,7 @@ export function createProps(
       scene.environment = null
       env.dispose()
       rig.traverse((o) => {
+        if (o.userData.sharedSuit) return
         const m = o as THREE.Mesh
         m.geometry?.dispose()
         const mat = m.material as THREE.Material | THREE.Material[] | undefined

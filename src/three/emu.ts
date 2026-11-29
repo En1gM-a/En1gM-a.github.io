@@ -63,6 +63,8 @@ function prepare(model: THREE.Group) {
     }
     const tris = (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3
     m.userData.heavy = tris > 40000
+    // Shared across loadSuit() clones; scenes must not dispose its buffers on unmount
+    m.userData.sharedSuit = true
     if (mat.name === VISOR) {
       m.material = visor
       continue

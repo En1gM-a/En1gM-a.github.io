@@ -43,9 +43,10 @@ export const projects: Project[] = [
     code: "MSN-001",
     name: "Sugbo Now",
     kind: "Web platform",
-    status: "wip",
+    status: "live",
+    live: "https://sugbonow.vercel.app",
     preview: "sugbo",
-    planet: { name: "Sugbo", palette: { a: "#04202e", b: "#0e7490", c: "#5eead4", atmo: "#67e8f9", wip: true } },
+    planet: { name: "Sugbo", palette: { a: "#04202e", b: "#0e7490", c: "#5eead4", atmo: "#67e8f9" } },
     summary:
       "A daily intelligence platform for Cebu. It pulls live traffic, weather, flooding, road closures, power and water interruptions and local news, matches them against each user's schedule, and writes a personalized AI daily brief with a suggested leave time.",
     highlights: ["Real-time data from 4 sources", "AI-written daily brief", "Interactive traffic map"],

@@ -390,7 +390,6 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
       <AnimatePresence>{stage >= STAGE.spark && stage < STAGE.settle && <IntroStage key={`intro-${run}`} stage={stage} onSkip={onSkip} />}</AnimatePresence>
       {showFilm && <IntroFilm key={`film-${run}`} stage={stage} skipped={skipped} onDone={() => setDoneRun(run)} />}
 
-      <div aria-hidden className="grid-overlay absolute inset-0 opacity-60" />
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] h-1/3 bg-gradient-to-t from-void via-void/60 to-transparent"
@@ -448,13 +447,13 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
                 <a
                   href="#about"
                   aria-label="Scroll to About"
-                  className="grid size-11 place-items-center rounded-full border border-line text-dim transition-colors hover:border-cyan/50 hover:text-ink"
+                  className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/65 text-dim backdrop-blur-md transition-[border-color,color,background-color] hover:border-cyan/60 hover:bg-white/10 hover:text-ink"
                 >
                   <ArrowDown width={16} height={16} />
                 </a>
                 <a
                   href="#contact"
-                  className="flex h-11 items-center rounded-full border border-line px-6 text-sm italic transition-colors hover:border-cyan/50 hover:bg-white/5"
+                  className="flex h-11 items-center rounded-full border border-white/25 bg-void/70 px-6 text-sm font-medium text-ink italic backdrop-blur-md transition-[border-color,background-color] hover:border-cyan/70 hover:bg-cyan/15"
                 >
                   Contact
                 </a>

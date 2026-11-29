@@ -45,6 +45,25 @@ export const ArrowDown = (p: IconProps) => (
   </svg>
 )
 
+export const ArrowUp = (p: IconProps) => (
+  <svg {...base} {...p}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+)
+
+export const ChevronRight = (p: IconProps) => (
+  <svg {...base} {...p}>
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+)
+
+export const RotateIcon = (p: IconProps) => (
+  <svg {...base} {...p}>
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+    <path d="M21 3v6h-6" />
+  </svg>
+)
+
 export const CopyIcon = (p: IconProps) => (
   <svg {...base} {...p}>
     <rect x="9" y="9" width="12" height="12" rx="2" />

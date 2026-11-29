@@ -19,9 +19,9 @@ export function SectionHeading({ title, note }: { title: string; note: string })
   }
 
   return (
-    <header className="mb-10 sm:mb-14">
+    <header className="mb-8 sm:mb-11">
       <motion.h2
-        className="display glitch text-[clamp(56px,11vw,150px)] text-ink"
+        className="display glitch text-[clamp(44px,6.8vw,96px)] text-balance text-ink drop-shadow-[0_2px_18px_rgba(3,4,9,0.75)]"
         style={{ perspective: 900 }}
         data-text={title}
         data-glitch={glitch ? "on" : "off"}
@@ -48,7 +48,7 @@ export function SectionHeading({ title, note }: { title: string; note: string })
           ))}
         </span>
       </motion.h2>
-      <motion.p {...reveal} className="mt-4 max-w-2xl text-dim sm:text-lg">
+      <motion.p {...reveal} className="mt-3 max-w-2xl text-pretty text-ink/85 drop-shadow-[0_1px_14px_rgba(3,4,9,0.95)] sm:text-lg">
         {note}
       </motion.p>
     </header>

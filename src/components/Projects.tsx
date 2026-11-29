@@ -11,7 +11,7 @@ import {
 } from "motion/react"
 import { animate, createScope, stagger } from "animejs"
 import { SectionHeading, reveal } from "./SectionHeading"
-import { ArrowUpRight, GitHubIcon } from "./icons"
+import { ArrowUpRight, ChevronRight, GitHubIcon } from "./icons"
 import { ProjectPreview } from "./previews"
 import { useTilt } from "./fx/useTilt"
 import { galaxyBus } from "../three/bus"
@@ -114,10 +114,10 @@ function Preview({ project, live = true }: { project: Project; live?: boolean })
         </Fit>
         <motion.div aria-hidden className="pointer-events-none absolute inset-0 rounded-xl" style={{ background: glare }} />
         <span
-          className="label absolute -bottom-3 left-4 rounded-full border border-line bg-void/90 px-3 py-1.5 text-[10px] whitespace-nowrap @max-[22rem]:left-2 @max-[22rem]:px-2 @max-[22rem]:py-1 @max-[22rem]:text-[8px] @max-[22rem]:tracking-[0.16em] @max-[15rem]:-bottom-2 @max-[15rem]:left-2 @max-[15rem]:px-2 @max-[15rem]:py-1 @max-[15rem]:text-[8px]"
+          className="label absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-void/90 px-3 py-1.5 text-[10px] whitespace-nowrap @max-[22rem]:px-2 @max-[22rem]:py-1 @max-[22rem]:text-[8px] @max-[22rem]:tracking-[0.16em] @max-[15rem]:-bottom-2 @max-[15rem]:px-2 @max-[15rem]:py-1 @max-[15rem]:text-[8px]"
           style={{ transform: "translateZ(50px)" }}
         >
-          Recreated preview
+          {project.live ? "Live app preview" : "Recreated preview"}
         </span>
       </motion.div>
     </div>
@@ -137,10 +137,8 @@ function Details({ project }: { project: Project }) {
       <p className="mt-4 max-w-xl text-dim sm:text-lg">{project.summary}</p>
       <ul className="mt-5 space-y-1.5 font-mono text-[13px] text-dim">
         {project.highlights.map((h) => (
-          <li key={h} data-planet-item className="flex gap-2">
-            <span className="text-cyan" aria-hidden>
-              ▸
-            </span>
+          <li key={h} data-planet-item className="flex items-center gap-2">
+            <ChevronRight width={13} height={13} className="shrink-0 text-cyan" />
             {h}
           </li>
         ))}
@@ -441,7 +439,7 @@ function Voyage({ wide }: { wide: boolean }) {
               Voyage <span className="text-cyan">//</span>{" "}
             </span>
             Destination{" "}
-            <span className="text-ink">
+            <span className="text-ink tabular-nums">
               {String(active + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}
             </span>
           </p>
@@ -456,7 +454,7 @@ function Voyage({ wide }: { wide: boolean }) {
               className={`label flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-[10px] backdrop-blur-md transition-colors ${
                 inspecting
                   ? "border-cyan/70 bg-cyan/15 text-ink"
-                  : "border-line bg-void/65 text-dim hover:border-cyan/50 hover:text-ink"
+                  : "border-white/20 bg-void/70 text-dim hover:border-cyan/55 hover:text-ink"
               }`}
             >
               <span className={`size-1.5 rounded-full ${inspecting ? "bg-cyan" : "bg-white/50"}`} />
@@ -467,10 +465,10 @@ function Voyage({ wide }: { wide: boolean }) {
 
         <motion.p
           aria-hidden
-          className="label pointer-events-none absolute top-[30%] left-1/2 -translate-1/2 text-[12px] whitespace-nowrap text-cyan lg:top-1/2"
+          className="label pointer-events-none absolute top-[30%] left-1/2 flex -translate-1/2 items-center gap-1.5 text-[12px] whitespace-nowrap text-cyan lg:top-1/2"
           style={{ opacity: warpLabel }}
         >
-          Warp ▸ Planet {projects[next].planet.name}
+          Warp <ChevronRight width={13} height={13} /> Planet {projects[next].planet.name}
         </motion.p>
 
         <nav aria-label="Project destinations" className="gutter absolute inset-x-0 bottom-7">

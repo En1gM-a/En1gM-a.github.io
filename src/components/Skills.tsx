@@ -126,7 +126,7 @@ function OrbitSystem({ active }: { active: number | null }) {
       const dimmed = active !== null && active !== gi
       n.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${0.72 + depth * 0.36})`
       n.style.zIndex = depth > 0.5 ? "3" : "1"
-      n.style.opacity = String((dimmed ? 0.18 : 0.4 + depth * 0.6).toFixed(3))
+      n.style.opacity = String((dimmed ? 0.2 : 0.52 + depth * 0.48).toFixed(3))
     }
   })
 
@@ -205,9 +205,9 @@ function Marquee({ items, reverse = false }: { items: string[]; reverse?: boolea
           }`}
         >
           {items.map((s) => (
-            <li key={s} className="display flex items-center gap-8 text-[clamp(28px,4vw,54px)] whitespace-nowrap text-[#5d6480]">
+            <li key={s} className="display flex items-center gap-8 text-[clamp(28px,4vw,54px)] whitespace-nowrap text-[#7580a3]">
               {s}
-              <span className="text-[0.4em] text-cyan/50">✦</span>
+              <span aria-hidden className="size-2 shrink-0 rotate-45 bg-cyan/55" />
             </li>
           ))}
         </ul>
@@ -244,7 +244,7 @@ export function Skills() {
   }, [active])
 
   return (
-    <section id="skills" className="relative scroll-mt-16 py-24 sm:py-32">
+    <section id="skills" className="relative scroll-mt-16 py-20 sm:py-28">
       <div className="gutter">
         <SectionHeading title="Skills" note={`${all.length} tools I've shipped with, across ${skillGroups.length} areas: frontend, backend and data, mobile and desktop, and automation.`} />
         <motion.div {...reveal}>
@@ -252,17 +252,20 @@ export function Skills() {
           <p className="label mt-2 text-center">{touch ? "Tap a group below to light up its orbit" : "Move across the system to steer the orbits"}</p>
         </motion.div>
 
-        <div ref={cardsRef} className="mt-14 grid gap-4 sm:grid-cols-2 sm:gap-5">
+        <div ref={cardsRef} className="mt-12 grid gap-4 sm:grid-cols-2 sm:gap-5">
           {skillGroups.map((g, i) => (
             <motion.article
               key={g.id}
               data-group={i}
+              tabIndex={0}
               {...reveal}
               transition={{ ...reveal.transition, delay: 0.06 * i }}
               onPointerEnter={() => setActive(i)}
               onPointerLeave={() => setActive(null)}
+              onFocus={() => setActive(i)}
+              onBlur={() => setActive(null)}
               onClick={() => touch && setActive((cur) => (cur === i ? null : i))}
-              className="panel group rounded-2xl p-6 transition-colors hover:border-white/20 sm:p-7"
+              className="panel group rounded-2xl p-6 transition-[border-color,transform] hover:-translate-y-0.5 hover:border-white/25 sm:p-7"
               style={{ borderColor: active === i ? `${TINTS[i]}66` : undefined }}
             >
               <div className="flex items-center justify-between">

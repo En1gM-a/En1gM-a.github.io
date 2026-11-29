@@ -60,7 +60,9 @@ export function Nav({ visible }: { visible: boolean }) {
   return (
     <motion.header
       className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color] duration-300 ${
-        scrolled ? "border-b border-line bg-void/70 backdrop-blur-xl" : "border-b border-transparent"
+        scrolled
+          ? "border-b border-line bg-void/78 backdrop-blur-xl"
+          : "border-b border-transparent bg-gradient-to-b from-void/75 via-void/30 to-transparent"
       }`}
       initial={{ opacity: 0, y: -12 }}
       animate={visible ? { opacity: 1, y: 0 } : { opacity: 0, y: -12 }}
@@ -68,7 +70,7 @@ export function Nav({ visible }: { visible: boolean }) {
       inert={!visible}
     >
       <nav aria-label="Primary" className="gutter flex h-16 items-center justify-between">
-        <a href="#home" className="flex min-h-11 items-center text-[13px] font-extrabold tracking-[0.18em] uppercase">
+        <a href="#home" className="flex min-h-11 items-center text-[13px] font-extrabold tracking-[0.18em] uppercase drop-shadow-[0_1px_10px_rgba(3,4,9,0.85)]">
           {profile.name}
         </a>
 
@@ -78,8 +80,8 @@ export function Nav({ visible }: { visible: boolean }) {
               <a
                 href={`#${l.id}`}
                 aria-keyshortcuts={String(i + 1)}
-                aria-current={active === l.id ? "true" : undefined}
-                className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase transition-colors ${
+                aria-current={active === l.id ? "location" : undefined}
+                className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase drop-shadow-[0_1px_8px_rgba(3,4,9,0.85)] transition-colors ${
                   active === l.id ? "text-ink" : "text-dim hover:text-ink"
                 }`}
               >
@@ -98,7 +100,7 @@ export function Nav({ visible }: { visible: boolean }) {
 
         <button
           type="button"
-          className="grid size-11 place-items-center rounded-full border border-line md:hidden"
+          className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/65 backdrop-blur-md transition-colors hover:border-cyan/50 md:hidden"
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
           aria-controls="mobile-menu"
@@ -127,11 +129,12 @@ export function Nav({ visible }: { visible: boolean }) {
                 >
                   <a
                     href={`#${l.id}`}
+                    aria-current={active === l.id ? "location" : undefined}
                     onClick={() => setOpen(false)}
-                    className="display flex items-baseline gap-4 border-b border-line py-5 text-4xl"
+                    className="display flex items-center justify-between border-b border-line py-5 text-4xl"
                   >
-                    <span className="label w-6">0{i}</span>
                     <span className={active === l.id ? "text-ink" : "text-dim"}>{l.label}</span>
+                    {active === l.id && <span aria-hidden className="size-2 rounded-full bg-cyan" />}
                   </a>
                 </motion.li>
               ))}
