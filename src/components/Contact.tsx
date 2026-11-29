@@ -196,6 +196,11 @@ export function Contact() {
             }}
             className="relative aspect-[4/3] w-full flex-1 cursor-pointer select-none focus-visible:outline-none lg:min-h-[300px]"
           >
+            {/* Subtle dark stage scrim isolates the sunlit miniature outpost cleanly from the starry nebula behind */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_78%_76%_at_50%_54%,rgb(4_7_18/0.86)_0%,rgb(6_10_24/0.58)_62%,transparent_100%)]"
+            />
             <div ref={dioramaHost} className="absolute inset-0" />
             {fallback && (
               <div className="grid h-full place-items-center p-6 text-center font-mono text-xs text-dim">

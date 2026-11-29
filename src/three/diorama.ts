@@ -9,26 +9,26 @@ export type OutpostDiorama = {
   dispose: () => void
 }
 
-/** Procedural mottled lunar slate & panel-seam texture for the floating deck */
+/** Sunlit lunar slate-concrete deck with crisp panel seams & amber pad markings (high contrast vs dark space) */
 function deckTexture() {
   const s = 512
   const c = document.createElement("canvas")
   c.width = c.height = s
   const ctx = c.getContext("2d")!
-  ctx.fillStyle = "#182036"
+  ctx.fillStyle = "#8a96ad"
   ctx.fillRect(0, 0, s, s)
-  // Subtle concrete/slate mottling (restrained, never noisy)
-  for (let i = 0; i < 650; i++) {
+  // Restrained surface mottling (diorama-worlds art direction: break up uniform planes without noise)
+  for (let i = 0; i < 420; i++) {
     const x = Math.random() * s
     const y = Math.random() * s
-    const r = 4 + Math.random() * 18
-    ctx.fillStyle = Math.random() < 0.5 ? "rgba(148,163,210,0.035)" : "rgba(3,4,9,0.08)"
+    const r = 6 + Math.random() * 20
+    ctx.fillStyle = Math.random() < 0.5 ? "rgba(255,255,255,0.06)" : "rgba(35,45,68,0.075)"
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fill()
   }
-  // Clean architectural deck plate seams & subtle landing pad ring
-  ctx.strokeStyle = "rgba(103,232,249,0.14)"
+  // Crisp recessed deck plate seams
+  ctx.strokeStyle = "rgba(30,41,66,0.34)"
   ctx.lineWidth = 2
   for (let p = 64; p < s; p += 64) {
     ctx.beginPath()
@@ -40,55 +40,69 @@ function deckTexture() {
     ctx.lineTo(s, p)
     ctx.stroke()
   }
-  // Yellow-amber technical edge stripe accent
-  ctx.strokeStyle = "rgba(251,191,36,0.28)"
-  ctx.lineWidth = 5
-  ctx.setLineDash([14, 10])
-  ctx.strokeRect(52, 52, s - 104, s - 104)
+  // Subtle highlight bevel beside seams
+  ctx.strokeStyle = "rgba(230,238,255,0.16)"
+  ctx.lineWidth = 1
+  for (let p = 66; p < s; p += 64) {
+    ctx.beginPath()
+    ctx.moveTo(p, 0)
+    ctx.lineTo(p, s)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(0, p)
+    ctx.lineTo(s, p)
+    ctx.stroke()
+  }
+  // Warm amber technical perimeter caution trim
+  ctx.strokeStyle = "rgba(234,158,36,0.72)"
+  ctx.lineWidth = 6
+  ctx.setLineDash([16, 10])
+  ctx.strokeRect(56, 56, s - 112, s - 112)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
 }
 
-/** Crisp procedural dual-screen code / telemetry texture */
+/** Crisp dual-screen code & oscilloscope textures readable even at miniature & pixel scale */
 function screenTexture(mode: "code" | "wave") {
   const c = document.createElement("canvas")
   c.width = 256
   c.height = 160
   const ctx = c.getContext("2d")!
-  ctx.fillStyle = "#060b18"
+  ctx.fillStyle = "#0a1328"
   ctx.fillRect(0, 0, 256, 160)
-  // Subtle header bar
-  ctx.fillStyle = "#101b33"
-  ctx.fillRect(0, 0, 256, 20)
+  ctx.fillStyle = "#182848"
+  ctx.fillRect(0, 0, 256, 22)
   ctx.fillStyle = "#67e8f9"
-  ctx.fillRect(10, 8, 28, 4)
+  ctx.fillRect(12, 8, 36, 6)
+  ctx.fillStyle = "#f97316"
+  ctx.fillRect(228, 7, 14, 8)
   if (mode === "code") {
-    const colors = ["#67e8f9", "#a78bfa", "#4ade80", "#cbd5e1", "#fbbf24"]
-    for (let row = 0; row < 10; row++) {
-      const y = 32 + row * 12
-      const indent = (row % 3) * 14 + 12
+    const colors = ["#38bdf8", "#c084fc", "#4ade80", "#f8fafc", "#fbbf24"]
+    for (let row = 0; row < 8; row++) {
+      const y = 34 + row * 15
+      const indent = (row % 3) * 16 + 14
       ctx.fillStyle = colors[row % colors.length]
-      ctx.fillRect(indent, y, 28 + ((row * 37) % 68), 5)
-      ctx.fillStyle = "rgba(203,213,225,0.45)"
-      ctx.fillRect(indent + 34 + ((row * 37) % 68), y, 22 + ((row * 19) % 45), 5)
+      ctx.fillRect(indent, y, 36 + ((row * 37) % 72), 8)
+      ctx.fillStyle = "rgba(226,232,240,0.65)"
+      ctx.fillRect(indent + 44 + ((row * 37) % 72), y, 26 + ((row * 19) % 44), 8)
     }
   } else {
-    ctx.strokeStyle = "rgba(103,232,249,0.2)"
-    ctx.lineWidth = 1
-    for (let y = 40; y < 150; y += 22) {
+    ctx.strokeStyle = "rgba(103,232,249,0.28)"
+    ctx.lineWidth = 2
+    for (let y = 44; y < 150; y += 26) {
       ctx.beginPath()
       ctx.moveTo(12, y)
       ctx.lineTo(244, y)
       ctx.stroke()
     }
     ctx.strokeStyle = "#4ade80"
-    ctx.lineWidth = 3
+    ctx.lineWidth = 5
     ctx.beginPath()
-    for (let x = 12; x <= 244; x += 6) {
-      const u = (x - 12) / 232
-      const y = 92 + Math.sin(u * Math.PI * 6) * 24 * Math.sin(u * Math.PI)
-      if (x === 12) ctx.moveTo(x, y)
+    for (let x = 14; x <= 242; x += 6) {
+      const u = (x - 14) / 228
+      const y = 92 + Math.sin(u * Math.PI * 5) * 28 * Math.sin(u * Math.PI)
+      if (x === 14) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
     ctx.stroke()
@@ -98,8 +112,8 @@ function screenTexture(mode: "code" | "wave") {
   return tex
 }
 
-// Post-process pass supporting Miniature (clean passthrough), Blueprint (Sobel edge + cobalt ink + grid),
-// and Pixel (crisp nearest-neighbour quantization + 4x4 ordered Bayer dithering)
+// Unified post-pass for Miniature (subtle crisp rim separation), Blueprint (Sobel edge + cobalt ink + grid),
+// and Pixel (pixelfx-style 1-logical-pixel ink contour + clean lifted ramp + restrained 4x4 Bayer dithering)
 const postVertex = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -132,22 +146,39 @@ const postFragment = /* glsl */ `
 
   void main() {
     vec4 src = texture2D(tColor, vUv);
+
     if (uMode == 0) {
-      gl_FragColor = src;
+      // Miniature finish: crisp soft outer silhouette separation rim so the island never melts into dark space
+      vec2 t = uTexel * 1.5;
+      float maxA = max(
+        max(texture2D(tColor, vUv + vec2(t.x, 0.0)).a, texture2D(tColor, vUv - vec2(t.x, 0.0)).a),
+        max(texture2D(tColor, vUv + vec2(0.0, t.y)).a, texture2D(tColor, vUv - vec2(0.0, t.y)).a)
+      );
+      if (src.a < 0.05 && maxA > 0.25) {
+        // Subtle 1px dark-indigo halo + whisper of cool rim separates the miniature cleanly over stars
+        gl_FragColor = vec4(vec3(0.40, 0.75, 0.92), 0.22 * maxA);
+        return;
+      }
+      // Subtle internal crease edge darkening for crisp low-poly figure separation
+      float l = lum(src.rgb);
+      float lx = lum(texture2D(tColor, vUv + vec2(uTexel.x, 0.0)).rgb) - lum(texture2D(tColor, vUv - vec2(uTexel.x, 0.0)).rgb);
+      float ly = lum(texture2D(tColor, vUv + vec2(0.0, uTexel.y)).rgb) - lum(texture2D(tColor, vUv - vec2(0.0, uTexel.y)).rgb);
+      float crease = smoothstep(0.18, 0.55, length(vec2(lx, ly)));
+      vec3 col = src.rgb * (1.0 - crease * 0.14);
+      gl_FragColor = vec4(col, src.a);
       return;
     }
 
     if (uMode == 1) {
-      // Blueprint finish: architectural cobalt tonal fills, crisp pale cyan Sobel edges, hairline grid inside geometry
-      if (src.a < 0.02) {
-        // Subtle technical blueprint grid outside silhouette too
-        vec2 g = abs(fract(gl_FragCoord.xy / 28.0 - 0.5) - 0.5) / fwidth(gl_FragCoord.xy / 28.0);
+      // Blueprint finish: crisp pale-cyan architectural Sobel edges + rich cobalt planes + engineering grid
+      if (src.a < 0.04) {
+        vec2 g = abs(fract(gl_FragCoord.xy / 26.0 - 0.5) - 0.5) / fwidth(gl_FragCoord.xy / 26.0);
         float line = 1.0 - min(min(g.x, g.y), 1.0);
-        gl_FragColor = vec4(vec3(0.06, 0.22, 0.42) * line * 0.28, line * 0.28);
+        gl_FragColor = vec4(vec3(0.08, 0.28, 0.52) * line * 0.30, line * 0.30);
         return;
       }
       float l = lum(src.rgb);
-      vec2 t = uTexel * 1.35;
+      vec2 t = uTexel * 1.3;
       float tl = lum(texture2D(tColor, vUv + vec2(-t.x,  t.y)).rgb);
       float tm = lum(texture2D(tColor, vUv + vec2( 0.0,  t.y)).rgb);
       float tr = lum(texture2D(tColor, vUv + vec2( t.x,  t.y)).rgb);
@@ -158,38 +189,67 @@ const postFragment = /* glsl */ `
       float br = lum(texture2D(tColor, vUv + vec2( t.x, -t.y)).rgb);
       float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
       float gy = -tl - 2.0 * tm - tr + bl + 2.0 * bm + br;
-      float edge = smoothstep(0.14, 0.42, length(vec2(gx, gy)));
+      float edge = smoothstep(0.12, 0.38, length(vec2(gx, gy)));
 
-      // Silhouette edge from alpha gradient
       float al = texture2D(tColor, vUv + vec2(-t.x, 0.0)).a;
       float ar = texture2D(tColor, vUv + vec2( t.x, 0.0)).a;
       float at = texture2D(tColor, vUv + vec2( 0.0, t.y)).a;
       float ab = texture2D(tColor, vUv + vec2( 0.0,-t.y)).a;
-      float sil = smoothstep(0.25, 0.75, abs(ar - al) + abs(at - ab));
+      float sil = smoothstep(0.22, 0.72, abs(ar - al) + abs(at - ab));
 
-      vec3 fill = mix(vec3(0.035, 0.11, 0.26), vec3(0.14, 0.42, 0.76), smoothstep(0.05, 0.85, l));
+      vec3 fill = mix(vec3(0.05, 0.16, 0.38), vec3(0.20, 0.54, 0.88), smoothstep(0.06, 0.88, l));
       vec2 g = abs(fract(gl_FragCoord.xy / 20.0 - 0.5) - 0.5) / fwidth(gl_FragCoord.xy / 20.0);
       float grid = (1.0 - min(min(g.x, g.y), 1.0)) * 0.16;
-      vec3 col = fill + vec3(0.32, 0.78, 0.96) * grid;
-      col = mix(col, vec3(0.76, 0.96, 1.0), clamp(max(edge * 0.85, sil), 0.0, 1.0));
+      vec3 col = fill + vec3(0.38, 0.82, 0.98) * grid;
+      col = mix(col, vec3(0.82, 0.98, 1.0), clamp(max(edge * 0.88, sil), 0.0, 1.0));
       gl_FragColor = vec4(col, src.a);
       return;
     }
 
-    // Pixel finish (diorama-worlds style): 3 CSS px logical pixel grid, ordered 4x4 Bayer dither & quantization
+    // Pixel finish (diorama-worlds + pixelfx craft):
+    // 1-logical-pixel crisp ink outline + hard quantized color steps + restrained Bayer dither ONLY in transitions!
+    vec2 pxTexel = 1.0 / max(uRes, vec2(1.0));
     vec2 cell = floor(vUv * uRes);
+    vec2 snapUv = (cell + 0.5) * pxTexel;
+    vec4 c0 = texture2D(tColor, snapUv);
+    vec4 cL = texture2D(tColor, snapUv - vec2(pxTexel.x, 0.0));
+    vec4 cR = texture2D(tColor, snapUv + vec2(pxTexel.x, 0.0));
+    vec4 cU = texture2D(tColor, snapUv + vec2(0.0, pxTexel.y));
+    vec4 cD = texture2D(tColor, snapUv - vec2(0.0, pxTexel.y));
+
+    float neighA = max(max(cL.a, cR.a), max(cU.a, cD.a));
+    // Crisp 1-pixel pale-cyan rim outside dark silhouette against deep space so the island pops in Pixel mode!
+    if (c0.a < 0.25) {
+      if (neighA >= 0.45) {
+        gl_FragColor = vec4(vec3(0.42, 0.78, 0.96), 0.62);
+      } else {
+        gl_FragColor = vec4(0.0);
+      }
+      return;
+    }
+
+    // Internal object-edge pixel ink line whenever two neighboring objects differ sharply in hue/value
+    float diff = max(
+      max(length(c0.rgb - cL.rgb), length(c0.rgb - cR.rgb)),
+      max(length(c0.rgb - cU.rgb), length(c0.rgb - cD.rgb))
+    );
     float d = bayer4(cell);
-    vec3 q = floor((src.rgb + d * 0.085) * 8.0 + 0.5) / 8.0;
-    gl_FragColor = vec4(clamp(q, 0.0, 1.0), step(0.18, src.a));
+    // Keep shadows clearly lifted above void black so dark props never crush to mush at 1x pixel scale
+    vec3 lifted = pow(max(c0.rgb, vec3(0.0)), vec3(0.88)) * 1.08 + vec3(0.025, 0.032, 0.055);
+    vec3 quant = floor((lifted + d * 0.045) * 9.0 + 0.5) / 9.0;
+    // Crisp dark ink pixel break only on darker side of steep material boundaries (pixelfx rule: no speckle!)
+    float ink = step(0.42, diff) * step(lum(c0.rgb), max(max(lum(cL.rgb), lum(cR.rgb)), max(lum(cU.rgb), lum(cD.rgb))) - 0.10);
+    vec3 finalCol = mix(quant, quant * 0.42 + vec3(0.02, 0.04, 0.09), ink * 0.75);
+    gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
   }
 `
 
 /**
  * Interactive 3D Miniature Diorama — "Orbital Uplink Outpost"
- * Fixed isometric orthographic camera, irregular floating lunar deck, articulated
- * low-poly space engineer at a dual-monitor & hardware breadboard workstation,
- * rotating observatory dome, holographic mini-planet, and anime.js-driven uplink dish
- * firing telemetry rings into orbit on tap/click or Contact hover.
+ * Fixed diagonal orthographic camera, high-contrast sunlit lunar slate deck,
+ * unoverlapping silhouettes (observatory dome, angled workstation + PCB bench,
+ * 3/4-view articulated engineer in white/mission-orange suit, holographic ringed planet,
+ * copper-trimmed comms dish firing pixelfx-style spark bursts & expanding telemetry rings).
  */
 export function mountOutpostDiorama(
   container: HTMLElement,
@@ -207,18 +267,16 @@ export function mountOutpostDiorama(
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.08
+  renderer.toneMappingExposure = 1.15
   renderer.domElement.className = "block h-full w-full"
   container.appendChild(renderer.domElement)
 
   const scene = new THREE.Scene()
-  // Fixed diagonal orthographic camera (diorama-worlds art direction)
-  const frustum = 4.15
+  const frustum = 4.05
   const camera = new THREE.OrthographicCamera(-frustum, frustum, frustum, -frustum, 0.1, 60)
-  camera.position.set(11.5, 9.8, 11.5)
-  camera.lookAt(0, 0.95, 0)
+  camera.position.set(11.5, 9.6, 11.5)
+  camera.lookAt(0, 0.92, 0)
 
-  // Owned resources tracked for guaranteed teardown disposal
   const geometries: THREE.BufferGeometry[] = []
   const materials: THREE.Material[] = []
   const textures: THREE.Texture[] = []
@@ -226,19 +284,24 @@ export function mountOutpostDiorama(
   const ownMat = <T extends THREE.Material>(m: T) => (materials.push(m), m)
   const ownTex = <T extends THREE.Texture>(t: T) => (textures.push(t), t)
 
-  // Shared restrained miniature palette (matte low-poly look)
-  const matDeck = ownMat(new THREE.MeshStandardMaterial({ map: ownTex(deckTexture()), roughness: 0.88, metalness: 0.12 }))
-  const matRock = ownMat(new THREE.MeshStandardMaterial({ color: 0x1e263b, roughness: 0.94, metalness: 0.06, flatShading: true }))
-  const matMetal = ownMat(new THREE.MeshStandardMaterial({ color: 0x33415d, roughness: 0.52, metalness: 0.45 }))
-  const matWhite = ownMat(new THREE.MeshStandardMaterial({ color: 0xdce4f4, roughness: 0.62, metalness: 0.12 }))
-  const matDark = ownMat(new THREE.MeshStandardMaterial({ color: 0x0e1424, roughness: 0.72, metalness: 0.25 }))
-  const matGold = ownMat(new THREE.MeshStandardMaterial({ color: 0xd9a13b, roughness: 0.34, metalness: 0.78 }))
-  const matCyanGlow = ownMat(new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x22d3ee, emissiveIntensity: 1.5, roughness: 0.3 }))
-  const matAmberGlow = ownMat(new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 1.8, roughness: 0.3 }))
-  const matGreenLed = ownMat(new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 1.6, roughness: 0.3 }))
-  const matPcb = ownMat(new THREE.MeshStandardMaterial({ color: 0x134e3a, roughness: 0.65, metalness: 0.2 }))
-  const matSuit = ownMat(new THREE.MeshStandardMaterial({ color: 0xe6ecf8, roughness: 0.68, metalness: 0.08 }))
-  const matSuitAccent = ownMat(new THREE.MeshStandardMaterial({ color: 0x2a3959, roughness: 0.78, metalness: 0.1 }))
+  // High-contrast, clearly separated miniature material palette (ZERO dark-on-dark mush!)
+  const matDeck = ownMat(new THREE.MeshStandardMaterial({ map: ownTex(deckTexture()), roughness: 0.84, metalness: 0.08 }))
+  const matDeckRim = ownMat(new THREE.MeshStandardMaterial({ color: 0x5c6882, roughness: 0.88, metalness: 0.12 }))
+  const matPad = ownMat(new THREE.MeshStandardMaterial({ color: 0xb4bfd6, roughness: 0.72, metalness: 0.14 }))
+  const matRock = ownMat(new THREE.MeshStandardMaterial({ color: 0x56627a, roughness: 0.92, metalness: 0.05, flatShading: true }))
+  const matTealSteel = ownMat(new THREE.MeshStandardMaterial({ color: 0x3b768f, roughness: 0.56, metalness: 0.34 }))
+  const matDeskTop = ownMat(new THREE.MeshStandardMaterial({ color: 0xc9b99b, roughness: 0.68, metalness: 0.1 })) // Warm birch/ceramic tabletop
+  const matSteel = ownMat(new THREE.MeshStandardMaterial({ color: 0x5a6987, roughness: 0.48, metalness: 0.42 }))
+  const matCream = ownMat(new THREE.MeshStandardMaterial({ color: 0xf2f0e8, roughness: 0.62, metalness: 0.08 }))
+  const matCharcoal = ownMat(new THREE.MeshStandardMaterial({ color: 0x26324a, roughness: 0.72, metalness: 0.22 }))
+  const matBrass = ownMat(new THREE.MeshStandardMaterial({ color: 0xe3a841, roughness: 0.32, metalness: 0.72 }))
+  const matOrange = ownMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.58, metalness: 0.08 })) // High-readability mission orange!
+  const matCyanGlow = ownMat(new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x22d3ee, emissiveIntensity: 1.6, roughness: 0.25 }))
+  const matAmberGlow = ownMat(new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.9, roughness: 0.25 }))
+  const matGreenLed = ownMat(new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 1.8, roughness: 0.25 }))
+  const matPcb = ownMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.58, metalness: 0.16 }))
+  const matSuit = ownMat(new THREE.MeshStandardMaterial({ color: 0xf6f8fc, roughness: 0.64, metalness: 0.06 }))
+  const matPants = ownMat(new THREE.MeshStandardMaterial({ color: 0x45608a, roughness: 0.76, metalness: 0.08 }))
 
   const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, shadow = true) => {
     const m = new THREE.Mesh(geo, mat)
@@ -248,80 +311,78 @@ export function mountOutpostDiorama(
     return m
   }
 
-  // Lighting: warm desk key + cool cyan monitor fill + crisp top-left moon/starlight + shadow catcher
-  scene.add(new THREE.HemisphereLight(0x88b8e6, 0x1a1e33, 0.75))
+  // Crisp one-sided directional miniature lighting (bright top-left key, cool sky fill, warm desk pool)
+  scene.add(new THREE.HemisphereLight(0xbcd8f8, 0x323d59, 1.05))
 
-  const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35)
-  keyLight.position.set(8.5, 13, 6.5)
+  const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.65)
+  keyLight.position.set(7.5, 13.5, 8.5)
   keyLight.castShadow = true
   keyLight.shadow.mapSize.set(1024, 1024)
-  keyLight.shadow.camera.left = -6
-  keyLight.shadow.camera.right = 6
-  keyLight.shadow.camera.top = 6
-  keyLight.shadow.camera.bottom = -6
+  keyLight.shadow.camera.left = -5.5
+  keyLight.shadow.camera.right = 5.5
+  keyLight.shadow.camera.top = 5.5
+  keyLight.shadow.camera.bottom = -5.5
   keyLight.shadow.camera.near = 2
   keyLight.shadow.camera.far = 30
-  keyLight.shadow.bias = -0.0008
-  keyLight.shadow.normalBias = 0.03
+  keyLight.shadow.bias = -0.0006
+  keyLight.shadow.normalBias = 0.025
   scene.add(keyLight)
 
-  const rimLight = new THREE.DirectionalLight(0x67e8f9, 1.05)
-  rimLight.position.set(-9, 6, -7)
+  const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.25)
+  rimLight.position.set(-9, 7, -6)
   scene.add(rimLight)
 
-  const deskLampLight = new THREE.PointLight(0xffb85c, 2.6, 5.5, 1.7)
-  deskLampLight.position.set(-1.35, 1.95, 0.35)
+  const deskLampLight = new THREE.PointLight(0xffc366, 2.8, 5.5, 1.6)
+  deskLampLight.position.set(-1.15, 2.0, 0.75)
   scene.add(deskLampLight)
 
-  const holoLight = new THREE.PointLight(0x67e8f9, 1.8, 4.5, 1.8)
-  holoLight.position.set(1.55, 1.35, 1.25)
+  const holoLight = new THREE.PointLight(0x67e8f9, 2.0, 4.5, 1.6)
+  holoLight.position.set(1.65, 1.35, 1.35)
   scene.add(holoLight)
 
   const root = new THREE.Group()
   scene.add(root)
 
   // -------------------------------------------------------------------------
-  // 1. IRREGULAR FLAT SCULPTED FLOATING ORBITAL DECK (no thick block plinth!)
+  // 1. SUNLIT LUNAR SLATE OUTPOST DECK + CONTRASTING PAD CUTOUTS
   // -------------------------------------------------------------------------
   const deckShape = new THREE.Shape()
   const deckPts: [number, number][] = [
-    [-3.1, -1.6],
-    [-1.4, -3.05],
-    [1.7, -2.9],
-    [3.2, -1.2],
-    [2.95, 1.65],
-    [1.1, 2.95],
+    [-3.1, -1.55],
+    [-1.4, -3.0],
+    [1.75, -2.85],
+    [3.15, -1.15],
+    [2.9, 1.7],
+    [1.15, 2.95],
     [-1.85, 2.75],
-    [-3.25, 0.85],
+    [-3.2, 0.85],
   ]
   deckShape.moveTo(deckPts[0][0], deckPts[0][1])
   for (let i = 1; i < deckPts.length; i++) deckShape.lineTo(deckPts[i][0], deckPts[i][1])
   deckShape.closePath()
   const deckGeo = ownGeo(
     new THREE.ExtrudeGeometry(deckShape, {
-      depth: 0.24,
+      depth: 0.22,
       bevelEnabled: true,
       bevelSegments: 2,
       steps: 1,
       bevelSize: 0.08,
-      bevelThickness: 0.07,
+      bevelThickness: 0.06,
     }),
   )
   deckGeo.rotateX(Math.PI / 2)
-  const deckMesh = addMesh(deckGeo, matDeck, root, true)
+  const deckMesh = addMesh(deckGeo, [matDeck, matDeckRim] as unknown as THREE.Material, root, true)
   deckMesh.position.y = 0.02
 
-  // Scattered organic regolith rocks & asteroid fringe around the deck cutout
+  // Lighter faceted lunar border boulders framing the irregular edge cleanly
   const rockGeo = ownGeo(new THREE.DodecahedronGeometry(1, 0))
   const rockSpecs: [number, number, number, number, number][] = [
-    [-2.75, -0.05, 1.55, 0.48, 0.55],
-    [-2.15, -0.06, -2.05, 0.52, 0.5],
-    [2.45, -0.04, 1.95, 0.42, 0.48],
-    [2.65, -0.06, -1.95, 0.56, 0.42],
-    [-0.25, -0.05, 2.55, 0.36, 0.4],
-    [0.45, -0.05, -2.65, 0.44, 0.45],
-    [-3.45, -0.25, -0.35, 0.32, 0.8],
-    [3.35, -0.3, 0.45, 0.28, 0.75],
+    [-2.78, 0.06, 1.55, 0.44, 0.55],
+    [-2.25, 0.05, -2.05, 0.48, 0.52],
+    [2.45, 0.06, 1.95, 0.40, 0.48],
+    [2.65, 0.05, -1.92, 0.52, 0.46],
+    [-0.25, 0.05, 2.58, 0.34, 0.42],
+    [0.45, 0.05, -2.62, 0.42, 0.45],
   ]
   const rockInst = new THREE.InstancedMesh(rockGeo, matRock, rockSpecs.length)
   rockInst.castShadow = true
@@ -337,164 +398,198 @@ export function mountOutpostDiorama(
   rockInst.instanceMatrix.needsUpdate = true
   root.add(rockInst)
 
-  // Subtle glowing floor cable running from workstation bench -> uplink dish pylon
+  // Glowing power/data conduit linking workstation -> comms dish
   const cableCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.35, 0.07, 0.1),
-    new THREE.Vector3(0.45, 0.07, -0.3),
-    new THREE.Vector3(1.2, 0.07, -1.0),
-    new THREE.Vector3(1.72, 0.07, -1.55),
+    new THREE.Vector3(-0.35, 0.06, 0.45),
+    new THREE.Vector3(0.45, 0.06, -0.05),
+    new THREE.Vector3(1.15, 0.06, -0.82),
+    new THREE.Vector3(1.75, 0.06, -1.48),
   ])
-  const cableMat = ownMat(new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0ea5e9, emissiveIntensity: 0.75, roughness: 0.4 }))
-  addMesh(ownGeo(new THREE.TubeGeometry(cableCurve, 28, 0.035, 6, false)), cableMat, root, false)
+  const cableMat = ownMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.9, roughness: 0.35 }))
+  addMesh(ownGeo(new THREE.TubeGeometry(cableCurve, 28, 0.04, 6, false)), cableMat, root, false)
 
   // -------------------------------------------------------------------------
-  // 2. DUAL-MONITOR FULL-STACK WORKSTATION + HARDWARE BREADBOARD BENCH
+  // 2. MINIATURE OBSERVATORY DOME & BRASS TELESCOPE (Back-Left — Clear Open Silhouette!)
+  // -------------------------------------------------------------------------
+  const obsBase = new THREE.Group()
+  obsBase.position.set(-1.35, 0.02, -1.55)
+  root.add(obsBase)
+  const obsPad = addMesh(ownGeo(new THREE.CylinderGeometry(1.06, 1.12, 0.1, 24)), matPad, obsBase)
+  obsPad.position.y = 0.05
+  const obsWall = addMesh(ownGeo(new THREE.CylinderGeometry(0.84, 0.90, 0.74, 20)), matTealSteel, obsBase)
+  obsWall.position.y = 0.44
+  const obsTrim = addMesh(ownGeo(new THREE.TorusGeometry(0.86, 0.045, 8, 28)), matBrass, obsBase)
+  obsTrim.rotation.x = Math.PI / 2
+  obsTrim.position.y = 0.81
+
+  const obsDomePivot = new THREE.Group()
+  obsDomePivot.position.y = 0.81
+  obsBase.add(obsDomePivot)
+  const dome = addMesh(ownGeo(new THREE.SphereGeometry(0.84, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.52)), matCream, obsDomePivot)
+  dome.castShadow = true
+  const slit = addMesh(ownGeo(new THREE.BoxGeometry(0.28, 0.68, 0.44)), matCharcoal, obsDomePivot)
+  slit.position.set(0, 0.45, 0.58)
+  slit.rotation.x = -0.42
+  const scope = addMesh(ownGeo(new THREE.CylinderGeometry(0.095, 0.12, 1.05, 14)), matBrass, obsDomePivot)
+  scope.position.set(0, 0.64, 0.82)
+  scope.rotation.x = 0.82
+  const scopeBand = addMesh(ownGeo(new THREE.CylinderGeometry(0.115, 0.115, 0.09, 14)), matTealSteel, obsDomePivot)
+  scopeBand.position.set(0, 0.82, 1.01)
+  scopeBand.rotation.x = 0.82
+  const scopeLens = addMesh(ownGeo(new THREE.CylinderGeometry(0.082, 0.082, 0.04, 14)), matCyanGlow, obsDomePivot, false)
+  scopeLens.position.set(0, 0.99, 1.19)
+  scopeLens.rotation.x = 0.82
+
+  // -------------------------------------------------------------------------
+  // 3. ANGLED FULL-STACK WORKSTATION + HARDWARE PCB BENCH (Front-Left — 3/4 View!)
   // -------------------------------------------------------------------------
   const desk = new THREE.Group()
-  desk.position.set(-0.65, 0, 0.55)
-  desk.rotation.y = 0.28
+  desk.position.set(-0.85, 0.02, 0.98)
+  desk.rotation.y = 0.55 // Open 3/4 view so monitors, PCB, lamp & engineer's face/hands ALL read clearly!
   root.add(desk)
 
-  // Tabletop + grounded sturdy legs
-  const topGeo = ownGeo(new THREE.BoxGeometry(2.15, 0.1, 1.0))
-  const deskTop = addMesh(topGeo, matMetal, desk)
-  deskTop.position.y = 0.94
-  const legGeo = ownGeo(new THREE.BoxGeometry(0.09, 0.92, 0.09))
-  for (const lx of [-0.94, 0.94]) {
-    for (const lz of [-0.38, 0.38]) {
-      const leg = addMesh(legGeo, matDark, desk)
-      leg.position.set(lx, 0.46, lz)
+  const deskTop = addMesh(ownGeo(new THREE.BoxGeometry(2.2, 0.11, 1.02)), matDeskTop, desk)
+  deskTop.position.y = 0.92
+  const legGeo = ownGeo(new THREE.BoxGeometry(0.095, 0.90, 0.095))
+  for (const lx of [-0.96, 0.96]) {
+    for (const lz of [-0.39, 0.39]) {
+      const leg = addMesh(legGeo, matSteel, desk)
+      leg.position.set(lx, 0.45, lz)
     }
   }
 
-  // Left Ultrawide Code Monitor + Right Telemetry Oscilloscope Screen
+  // Dual high-contrast glowing monitors (shifted slightly left so observatory stays clear!)
+  const codeTex = ownTex(screenTexture("code"))
+  const waveTex = ownTex(screenTexture("wave"))
   const matCode = ownMat(
     new THREE.MeshStandardMaterial({
-      map: ownTex(screenTexture("code")),
-      emissiveMap: textures[textures.length - 1],
+      map: codeTex,
+      emissiveMap: codeTex,
       emissive: new THREE.Color(0x9beeff),
-      emissiveIntensity: 0.95,
-      roughness: 0.25,
+      emissiveIntensity: 1.05,
+      roughness: 0.22,
     }),
   )
   const matWave = ownMat(
     new THREE.MeshStandardMaterial({
-      map: ownTex(screenTexture("wave")),
-      emissiveMap: textures[textures.length - 1],
-      emissive: new THREE.Color(0x7ef7b2),
-      emissiveIntensity: 0.95,
-      roughness: 0.25,
+      map: waveTex,
+      emissiveMap: waveTex,
+      emissive: new THREE.Color(0x86efac),
+      emissiveIntensity: 1.05,
+      roughness: 0.22,
     }),
   )
-  const bezelGeo = ownGeo(new THREE.BoxGeometry(0.92, 0.56, 0.05))
-  const screenGeo = ownGeo(new THREE.PlaneGeometry(0.84, 0.48))
-  const standGeo = ownGeo(new THREE.BoxGeometry(0.1, 0.26, 0.08))
 
+  const standGeo = ownGeo(new THREE.BoxGeometry(0.11, 0.26, 0.09))
   const monL = new THREE.Group()
-  monL.position.set(-0.32, 1.38, -0.22)
+  monL.position.set(-0.34, 1.37, -0.22)
   monL.rotation.y = 0.14
   desk.add(monL)
-  addMesh(bezelGeo, matDark, monL)
-  const scrL = addMesh(screenGeo, matCode, monL, false)
-  scrL.position.z = 0.028
-  const stL = addMesh(standGeo, matMetal, monL)
+  addMesh(ownGeo(new THREE.BoxGeometry(0.94, 0.58, 0.06)), matCharcoal, monL)
+  const scrL = addMesh(ownGeo(new THREE.PlaneGeometry(0.86, 0.50)), matCode, monL, false)
+  scrL.position.z = 0.032
+  const stL = addMesh(standGeo, matSteel, monL)
   stL.position.set(0, -0.32, -0.02)
 
   const monR = new THREE.Group()
-  monR.position.set(0.56, 1.36, -0.14)
-  monR.rotation.y = -0.24
+  monR.position.set(0.56, 1.35, -0.14)
+  monR.rotation.y = -0.26
   desk.add(monR)
-  const bezelR = addMesh(ownGeo(new THREE.BoxGeometry(0.72, 0.5, 0.05)), matDark, monR)
-  bezelR.castShadow = true
-  const scrR = addMesh(ownGeo(new THREE.PlaneGeometry(0.64, 0.42)), matWave, monR, false)
-  scrR.position.z = 0.028
-  const stR = addMesh(standGeo, matMetal, monR)
-  stR.position.set(0, -0.3, -0.02)
+  addMesh(ownGeo(new THREE.BoxGeometry(0.74, 0.52, 0.06)), matCharcoal, monR)
+  const scrR = addMesh(ownGeo(new THREE.PlaneGeometry(0.66, 0.44)), matWave, monR, false)
+  scrR.position.z = 0.032
+  const stR = addMesh(standGeo, matSteel, monR)
+  stR.position.set(0, -0.30, -0.02)
 
-  // Mechanical Keyboard + Tactile Glowing Cyan Uplink Transmit Key!
-  const kb = addMesh(ownGeo(new THREE.BoxGeometry(0.68, 0.04, 0.24)), matDark, desk)
-  kb.position.set(-0.08, 1.01, 0.22)
-  const txKey = addMesh(ownGeo(new THREE.BoxGeometry(0.11, 0.045, 0.09)), matCyanGlow, desk, false)
-  txKey.position.set(0.18, 1.045, 0.22)
+  // Mechanical Keyboard + Bright Glowing Cyan Transmit Key
+  const kb = addMesh(ownGeo(new THREE.BoxGeometry(0.70, 0.045, 0.25)), matCharcoal, desk)
+  kb.position.set(-0.04, 1.00, 0.22)
+  const txKey = addMesh(ownGeo(new THREE.BoxGeometry(0.13, 0.055, 0.11)), matCyanGlow, desk, false)
+  txKey.position.set(0.22, 1.035, 0.22)
 
-  // Hardware Microcontroller Breadboard Bench (CpE signature!)
-  const pcb = addMesh(ownGeo(new THREE.BoxGeometry(0.42, 0.035, 0.28)), matPcb, desk)
-  pcb.position.set(-0.68, 1.005, 0.2)
-  const mcu = addMesh(ownGeo(new THREE.BoxGeometry(0.14, 0.03, 0.12)), matDark, desk)
-  mcu.position.set(-0.68, 1.035, 0.2)
-  const pcbLed = addMesh(ownGeo(new THREE.SphereGeometry(0.024, 10, 8)), matGreenLed, desk, false)
-  pcbLed.position.set(-0.54, 1.038, 0.14)
+  // Bright Emerald Hardware Microcontroller Breadboard Bench (unmistakable CpE prop!)
+  const pcb = addMesh(ownGeo(new THREE.BoxGeometry(0.46, 0.045, 0.30)), matPcb, desk)
+  pcb.position.set(-0.68, 1.00, 0.21)
+  const mcu = addMesh(ownGeo(new THREE.BoxGeometry(0.16, 0.035, 0.14)), matCharcoal, desk)
+  mcu.position.set(-0.68, 1.035, 0.21)
+  const pins = addMesh(ownGeo(new THREE.BoxGeometry(0.32, 0.02, 0.04)), matBrass, desk, false)
+  pins.position.set(-0.68, 1.03, 0.31)
+  const pcbLed = addMesh(ownGeo(new THREE.SphereGeometry(0.032, 10, 8)), matGreenLed, desk, false)
+  pcbLed.position.set(-0.52, 1.045, 0.14)
 
-  // Articulated Warm Amber Architectural Desk Lamp
-  const lampBase = addMesh(ownGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.05, 12)), matMetal, desk)
-  lampBase.position.set(-0.9, 1.01, -0.26)
-  const lampArm = addMesh(ownGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.72, 8)), matMetal, desk)
-  lampArm.position.set(-0.88, 1.34, -0.24)
+  // Warm Amber Architectural Brass Desk Lamp
+  const lampBase = addMesh(ownGeo(new THREE.CylinderGeometry(0.12, 0.15, 0.06, 12)), matBrass, desk)
+  lampBase.position.set(-0.92, 1.00, -0.26)
+  const lampArm = addMesh(ownGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.72, 8)), matBrass, desk)
+  lampArm.position.set(-0.90, 1.33, -0.24)
   lampArm.rotation.z = -0.22
-  const lampShade = addMesh(ownGeo(new THREE.ConeGeometry(0.18, 0.22, 12)), matWhite, desk)
-  lampShade.position.set(-0.75, 1.66, -0.18)
+  const lampShade = addMesh(ownGeo(new THREE.ConeGeometry(0.19, 0.24, 12)), matOrange, desk)
+  lampShade.position.set(-0.76, 1.66, -0.18)
   lampShade.rotation.z = -0.58
-  const lampBulb = addMesh(ownGeo(new THREE.SphereGeometry(0.065, 10, 8)), matAmberGlow, desk, false)
+  const lampBulb = addMesh(ownGeo(new THREE.SphereGeometry(0.072, 10, 8)), matAmberGlow, desk, false)
   lampBulb.position.set(-0.72, 1.60, -0.18)
 
   // -------------------------------------------------------------------------
-  // 3. ARTICULATED LOW-POLY SPACE ENGINEER (Grounded feet, shoulders, elbows!)
+  // 4. ARTICULATED SPACE ENGINEER (High-Contrast White + Mission-Orange Suit!)
   // -------------------------------------------------------------------------
-  const seat = addMesh(ownGeo(new THREE.CylinderGeometry(0.28, 0.24, 0.08, 14)), matDark, desk)
-  seat.position.set(0.04, 0.56, 0.88)
-  const seatPost = addMesh(ownGeo(new THREE.CylinderGeometry(0.05, 0.08, 0.54, 10)), matMetal, desk)
-  seatPost.position.set(0.04, 0.27, 0.88)
+  const seat = addMesh(ownGeo(new THREE.CylinderGeometry(0.28, 0.24, 0.08, 14)), matSteel, desk)
+  seat.position.set(0.08, 0.56, 0.88)
+  const seatPost = addMesh(ownGeo(new THREE.CylinderGeometry(0.055, 0.085, 0.54, 10)), matCharcoal, desk)
+  seatPost.position.set(0.08, 0.27, 0.88)
 
   const engRoot = new THREE.Group()
-  engRoot.position.set(0.04, 0.60, 0.88)
-  engRoot.rotation.y = Math.PI // Facing monitors
+  engRoot.position.set(0.08, 0.60, 0.88)
+  engRoot.rotation.y = Math.PI
   desk.add(engRoot)
 
-  // Grounded legs + planted boots resting firmly on the deck (y = -0.60 in engRoot space)
-  const thighGeo = ownGeo(new THREE.CapsuleGeometry(0.085, 0.34, 6, 10))
-  const shinGeo = ownGeo(new THREE.CapsuleGeometry(0.072, 0.36, 6, 10))
-  const bootGeo = ownGeo(new THREE.BoxGeometry(0.14, 0.11, 0.24))
+  // Grounded legs + planted boots (high contrast blue trousers + charcoal boots)
+  const thighGeo = ownGeo(new THREE.CapsuleGeometry(0.088, 0.34, 6, 10))
+  const shinGeo = ownGeo(new THREE.CapsuleGeometry(0.075, 0.36, 6, 10))
+  const bootGeo = ownGeo(new THREE.BoxGeometry(0.15, 0.12, 0.25))
   for (const side of [-1, 1]) {
-    const thigh = addMesh(thighGeo, matSuitAccent, engRoot)
+    const thigh = addMesh(thighGeo, matPants, engRoot)
     thigh.position.set(side * 0.13, 0.02, 0.22)
     thigh.rotation.x = Math.PI / 2 - 0.1
     const shin = addMesh(shinGeo, matSuit, engRoot)
     shin.position.set(side * 0.13, -0.28, 0.40)
     shin.rotation.x = 0.08
-    const boot = addMesh(bootGeo, matDark, engRoot)
+    const boot = addMesh(bootGeo, matCharcoal, engRoot)
     boot.position.set(side * 0.13, -0.53, 0.44)
   }
 
-  // Articulated Torso pivot (leans forward cleanly during anticipation & transmit!)
   const torsoPivot = new THREE.Group()
   torsoPivot.position.set(0, 0.08, -0.02)
   engRoot.add(torsoPivot)
 
-  const hips = addMesh(ownGeo(new THREE.CylinderGeometry(0.18, 0.19, 0.16, 10)), matSuitAccent, torsoPivot)
+  const hips = addMesh(ownGeo(new THREE.CylinderGeometry(0.19, 0.20, 0.16, 10)), matPants, torsoPivot)
   hips.position.y = 0.06
-  const chest = addMesh(ownGeo(new THREE.CylinderGeometry(0.21, 0.17, 0.48, 10)), matSuit, torsoPivot)
+  const chest = addMesh(ownGeo(new THREE.CylinderGeometry(0.22, 0.18, 0.48, 10)), matSuit, torsoPivot)
   chest.position.y = 0.38
-  const pack = addMesh(ownGeo(new THREE.BoxGeometry(0.28, 0.36, 0.16)), matWhite, torsoPivot)
+  // Mission-orange collar & EVA harness straps for unmistakable character readability!
+  const collarRing = addMesh(ownGeo(new THREE.TorusGeometry(0.16, 0.032, 8, 16)), matOrange, torsoPivot)
+  collarRing.rotation.x = Math.PI / 2
+  collarRing.position.y = 0.62
+  const pack = addMesh(ownGeo(new THREE.BoxGeometry(0.30, 0.38, 0.17)), matCream, torsoPivot)
   pack.position.set(0, 0.40, -0.19)
-  const packStrip = addMesh(ownGeo(new THREE.BoxGeometry(0.16, 0.05, 0.03)), matCyanGlow, torsoPivot, false)
-  packStrip.position.set(0, 0.48, -0.275)
+  const packOrange = addMesh(ownGeo(new THREE.BoxGeometry(0.31, 0.09, 0.18)), matOrange, torsoPivot)
+  packOrange.position.set(0, 0.29, -0.19)
+  const packStrip = addMesh(ownGeo(new THREE.BoxGeometry(0.18, 0.055, 0.03)), matCyanGlow, torsoPivot, false)
+  packStrip.position.set(0, 0.49, -0.28)
 
-  // Head + Gold-visor space helmet (proportionate ~7 head heights!)
   const headPivot = new THREE.Group()
   headPivot.position.set(0, 0.72, 0.02)
   torsoPivot.add(headPivot)
-  const helmet = addMesh(ownGeo(new THREE.SphereGeometry(0.175, 16, 12)), matWhite, headPivot)
+  const helmet = addMesh(ownGeo(new THREE.SphereGeometry(0.185, 16, 12)), matSuit, headPivot)
   helmet.position.y = 0.08
-  const visor = addMesh(ownGeo(new THREE.SphereGeometry(0.15, 14, 10, -Math.PI * 0.35, Math.PI * 0.7, Math.PI * 0.25, Math.PI * 0.42)), matGold, headPivot)
+  const visor = addMesh(ownGeo(new THREE.SphereGeometry(0.16, 14, 10, -Math.PI * 0.38, Math.PI * 0.76, Math.PI * 0.22, Math.PI * 0.46)), matBrass, headPivot)
   visor.position.set(0, 0.08, 0.055)
 
-  // Articulated Right Arm (reaches & taps the glowing transmit key!)
-  const upperArmGeo = ownGeo(new THREE.CapsuleGeometry(0.058, 0.26, 6, 8))
-  const foreArmGeo = ownGeo(new THREE.CapsuleGeometry(0.05, 0.26, 6, 8))
-  const handGeo = ownGeo(new THREE.SphereGeometry(0.058, 10, 8))
+  const upperArmGeo = ownGeo(new THREE.CapsuleGeometry(0.062, 0.26, 6, 8))
+  const foreArmGeo = ownGeo(new THREE.CapsuleGeometry(0.054, 0.26, 6, 8))
+  const handGeo = ownGeo(new THREE.SphereGeometry(0.062, 10, 8))
 
   const rShoulder = new THREE.Group()
-  rShoulder.position.set(-0.24, 0.56, 0.02) // Right arm in engineer's facing frame (facing +Z locally)
+  rShoulder.position.set(-0.25, 0.56, 0.02)
   torsoPivot.add(rShoulder)
   const rUpper = addMesh(upperArmGeo, matSuit, rShoulder)
   rUpper.position.set(0, -0.15, 0.06)
@@ -502,145 +597,132 @@ export function mountOutpostDiorama(
   const rElbow = new THREE.Group()
   rElbow.position.set(0, -0.28, 0.15)
   rShoulder.add(rElbow)
-  const rFore = addMesh(foreArmGeo, matSuit, rElbow)
+  const rFore = addMesh(foreArmGeo, matOrange, rElbow)
   rFore.position.set(0.04, -0.02, 0.16)
   rFore.rotation.x = Math.PI / 2 - 0.15
   rFore.rotation.z = -0.16
-  const rHand = addMesh(handGeo, matDark, rElbow)
+  const rHand = addMesh(handGeo, matCharcoal, rElbow)
   rHand.position.set(0.07, -0.04, 0.32)
 
-  // Articulated Left Arm resting by the hardware breadboard
   const lShoulder = new THREE.Group()
-  lShoulder.position.set(0.24, 0.56, 0.02)
+  lShoulder.position.set(0.25, 0.56, 0.02)
   torsoPivot.add(lShoulder)
   const lUpper = addMesh(upperArmGeo, matSuit, lShoulder)
   lUpper.position.set(0, -0.15, 0.08)
   lUpper.rotation.x = -0.45
-  const lFore = addMesh(foreArmGeo, matSuit, lShoulder)
+  const lFore = addMesh(foreArmGeo, matOrange, lShoulder)
   lFore.position.set(-0.04, -0.29, 0.28)
   lFore.rotation.x = Math.PI / 2 - 0.1
-  const lHand = addMesh(handGeo, matDark, lShoulder)
+  const lHand = addMesh(handGeo, matCharcoal, lShoulder)
   lHand.position.set(-0.06, -0.30, 0.44)
 
   // -------------------------------------------------------------------------
-  // 4. MINIATURE ROTATING OBSERVATORY DOME & TELESCOPE (Back-Left Ridge)
-  // -------------------------------------------------------------------------
-  const obsBase = new THREE.Group()
-  obsBase.position.set(-1.35, 0.02, -1.45)
-  root.add(obsBase)
-  const obsWall = addMesh(ownGeo(new THREE.CylinderGeometry(0.82, 0.88, 0.72, 18)), matMetal, obsBase)
-  obsWall.position.y = 0.36
-  const obsTrim = addMesh(ownGeo(new THREE.TorusGeometry(0.84, 0.04, 8, 24)), matGold, obsBase)
-  obsTrim.rotation.x = Math.PI / 2
-  obsTrim.position.y = 0.72
-
-  const obsDomePivot = new THREE.Group()
-  obsDomePivot.position.y = 0.72
-  obsBase.add(obsDomePivot)
-  const dome = addMesh(ownGeo(new THREE.SphereGeometry(0.82, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52)), matWhite, obsDomePivot)
-  dome.castShadow = true
-  const slit = addMesh(ownGeo(new THREE.BoxGeometry(0.26, 0.66, 0.42)), matDark, obsDomePivot)
-  slit.position.set(0, 0.44, 0.58)
-  slit.rotation.x = -0.42
-  const scope = addMesh(ownGeo(new THREE.CylinderGeometry(0.085, 0.11, 0.95, 14)), matGold, obsDomePivot)
-  scope.position.set(0, 0.62, 0.76)
-  scope.rotation.x = 0.82
-  const scopeLens = addMesh(ownGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 14)), matCyanGlow, obsDomePivot, false)
-  scopeLens.position.set(0, 0.94, 1.11)
-  scopeLens.rotation.x = 0.82
-
-  // -------------------------------------------------------------------------
-  // 5. HOLOGRAPHIC ORBITING MINI-PLANET PROJECTOR (Front-Right Pad)
+  // 5. HOLOGRAPHIC RINGED MINI-PLANET PROJECTOR (Front-Right Pad)
   // -------------------------------------------------------------------------
   const holoPad = new THREE.Group()
-  holoPad.position.set(1.55, 0.02, 1.25)
+  holoPad.position.set(1.65, 0.02, 1.35)
   root.add(holoPad)
-  const padBase = addMesh(ownGeo(new THREE.CylinderGeometry(0.52, 0.62, 0.14, 16)), matMetal, holoPad)
-  padBase.position.y = 0.07
-  const padRing = addMesh(ownGeo(new THREE.TorusGeometry(0.42, 0.028, 8, 24)), matCyanGlow, holoPad, false)
+  const padBase = addMesh(ownGeo(new THREE.CylinderGeometry(0.56, 0.66, 0.15, 18)), matPad, holoPad)
+  padBase.position.y = 0.075
+  const padRing = addMesh(ownGeo(new THREE.TorusGeometry(0.45, 0.032, 8, 28)), matCyanGlow, holoPad, false)
   padRing.rotation.x = Math.PI / 2
-  padRing.position.y = 0.15
+  padRing.position.y = 0.16
 
   const holoConeMat = ownMat(
     new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.18,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   )
-  const holoCone = new THREE.Mesh(ownGeo(new THREE.ConeGeometry(0.55, 1.05, 18, 1, true)), holoConeMat)
+  const holoCone = new THREE.Mesh(ownGeo(new THREE.ConeGeometry(0.56, 1.05, 18, 1, true)), holoConeMat)
   holoCone.rotation.x = Math.PI
-  holoCone.position.y = 0.68
+  holoCone.position.y = 0.70
   holoPad.add(holoCone)
 
   const holoGroup = new THREE.Group()
-  holoGroup.position.y = 1.12
+  holoGroup.position.y = 1.16
   holoPad.add(holoGroup)
   const holoMat = ownMat(
     new THREE.MeshStandardMaterial({
       color: 0xa78bfa,
-      emissive: 0x67e8f9,
-      emissiveIntensity: 0.85,
-      roughness: 0.35,
-      wireframe: false,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.95,
+      roughness: 0.3,
     }),
   )
-  const holoPlanet = new THREE.Mesh(ownGeo(new THREE.IcosahedronGeometry(0.32, 2)), holoMat)
+  const holoPlanet = new THREE.Mesh(ownGeo(new THREE.IcosahedronGeometry(0.34, 2)), holoMat)
   holoGroup.add(holoPlanet)
   const holoRingMat = ownMat(
     new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.85,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   )
-  const holoRing = new THREE.Mesh(ownGeo(new THREE.RingGeometry(0.44, 0.60, 48)), holoRingMat)
-  holoRing.rotation.set(Math.PI / 2 - 0.35, 0.25, 0)
+  const holoRing = new THREE.Mesh(ownGeo(new THREE.RingGeometry(0.46, 0.64, 48)), holoRingMat)
+  holoRing.rotation.set(Math.PI / 2 - 0.36, 0.25, 0)
   holoGroup.add(holoRing)
 
   // -------------------------------------------------------------------------
-  // 6. ARTICULATED UPLINK COMMS DISH + 3 ANIMATED SIGNAL PULSE RINGS (Back-Right)
+  // 6. ARTICULATED UPLINK DISH + PIXELFX-INSPIRED BURST RINGS & SPARK PARTICLES
   // -------------------------------------------------------------------------
   const dishBase = new THREE.Group()
-  dishBase.position.set(1.75, 0.02, -1.55)
+  dishBase.position.set(1.78, 0.02, -1.48)
   root.add(dishBase)
-  const pylon = addMesh(ownGeo(new THREE.CylinderGeometry(0.22, 0.34, 1.25, 10)), matMetal, dishBase)
-  pylon.position.y = 0.625
-  const collar = addMesh(ownGeo(new THREE.TorusGeometry(0.26, 0.045, 8, 16)), matGold, dishBase)
+  const dishPad = addMesh(ownGeo(new THREE.CylinderGeometry(0.68, 0.76, 0.1, 18)), matPad, dishBase)
+  dishPad.position.y = 0.05
+  const pylon = addMesh(ownGeo(new THREE.CylinderGeometry(0.24, 0.36, 1.25, 10)), matTealSteel, dishBase)
+  pylon.position.y = 0.67
+  const collar = addMesh(ownGeo(new THREE.TorusGeometry(0.28, 0.048, 8, 18)), matBrass, dishBase)
   collar.rotation.x = Math.PI / 2
-  collar.position.y = 1.18
+  collar.position.y = 1.22
 
   const dishAzimuth = new THREE.Group()
-  dishAzimuth.position.y = 1.28
+  dishAzimuth.position.y = 1.32
   dishAzimuth.rotation.y = -0.55
   dishBase.add(dishAzimuth)
 
   const dishTilt = new THREE.Group()
-  dishTilt.rotation.x = -0.52 // Pointing upward/outward into orbit
+  dishTilt.rotation.x = -0.48
   dishAzimuth.add(dishTilt)
 
-  const dishCup = addMesh(ownGeo(new THREE.SphereGeometry(0.76, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.42)), matWhite, dishTilt)
+  const dishCup = addMesh(ownGeo(new THREE.SphereGeometry(0.78, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.42)), matCream, dishTilt)
   dishCup.rotation.x = Math.PI
-  dishCup.position.y = 0.68
-  const dishRim = addMesh(ownGeo(new THREE.TorusGeometry(0.74, 0.032, 8, 28)), matGold, dishTilt)
+  dishCup.position.y = 0.70
+  const dishRim = addMesh(ownGeo(new THREE.TorusGeometry(0.76, 0.038, 8, 28)), matBrass, dishTilt)
   dishRim.rotation.x = Math.PI / 2
-  dishRim.position.y = 0.49
-  const feedRod = addMesh(ownGeo(new THREE.CylinderGeometry(0.025, 0.032, 0.56, 8)), matMetal, dishTilt)
-  feedRod.position.y = 0.54
-  const feedTip = addMesh(ownGeo(new THREE.SphereGeometry(0.085, 12, 10)), matCyanGlow, dishTilt, false)
-  feedTip.position.y = 0.84
+  dishRim.position.y = 0.50
+  const feedRod = addMesh(ownGeo(new THREE.CylinderGeometry(0.03, 0.038, 0.56, 8)), matSteel, dishTilt)
+  feedRod.position.y = 0.55
+  const feedTip = addMesh(ownGeo(new THREE.SphereGeometry(0.095, 12, 10)), matCyanGlow, dishTilt, false)
+  feedTip.position.y = 0.86
 
-  // 3 Expanding Glowing Telemetry Signal Rings firing straight along the dish axis
-  const ringGeo = ownGeo(new THREE.TorusGeometry(0.26, 0.028, 8, 32))
-  const pulseRings = Array.from({ length: 3 }, () => {
+  // Pixelfx-style 1-2 frame bright hero ignition flash right at feedTip on contact!
+  const flashMat = ownMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  const flashSphere = new THREE.Mesh(ownGeo(new THREE.OctahedronGeometry(0.32, 0)), flashMat)
+  flashSphere.position.y = 0.86
+  dishTilt.add(flashSphere)
+
+  // 3 punchy expanding telemetry rings (pixelfx fast-in outExpo curve)
+  const ringGeo = ownGeo(new THREE.TorusGeometry(0.28, 0.036, 8, 32))
+  const pulseRings = Array.from({ length: 3 }, (_, idx) => {
     const mat = ownMat(
       new THREE.MeshBasicMaterial({
-        color: 0x67e8f9,
+        color: idx === 0 ? 0xe0faff : 0x67e8f9,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -649,13 +731,36 @@ export function mountOutpostDiorama(
     )
     const mesh = new THREE.Mesh(ringGeo, mat)
     mesh.rotation.x = Math.PI / 2
-    mesh.position.y = 0.86
+    mesh.position.y = 0.88
     dishTilt.add(mesh)
     return { mesh, mat, state: { u: 0, alpha: 0 } }
   })
 
+  // 14 secondary pixelfx-style telemetry spark bits bursting upward along the dish beam (varied angle/speed/size!)
+  const SPARKS = 14
+  const sparkGeo = ownGeo(new THREE.BoxGeometry(0.075, 0.075, 0.075))
+  const sparkMat = ownMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  const sparkInst = new THREE.InstancedMesh(sparkGeo, sparkMat, SPARKS)
+  dishTilt.add(sparkInst)
+  const sparkSpecs = Array.from({ length: SPARKS }, (_, i) => ({
+    ang: (i / SPARKS) * Math.PI * 2 + (i % 3) * 0.25,
+    rad: 0.18 + ((i * 37) % 10) * 0.065,
+    speed: 0.72 + ((i * 53) % 10) * 0.065,
+    delay: ((i * 19) % 7) * 0.04,
+    size: 0.65 + ((i * 29) % 10) * 0.08,
+  }))
+  const sparkState = { u: 0, alpha: 0 }
+
   // -------------------------------------------------------------------------
-  // POST-PROCESSING RENDER TARGETS (Miniature / Blueprint / Pixel finishes)
+  // POST-PROCESSING RENDER TARGETS (Miniature / Blueprint / Pixel)
   // -------------------------------------------------------------------------
   let finish: DioramaFinish = initialFinish
   const rtFull = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
@@ -679,13 +784,16 @@ export function mountOutpostDiorama(
   postScene.add(new THREE.Mesh(postQuadGeo, postMat))
 
   // -------------------------------------------------------------------------
-  // COORDINATED ANIME.JS v4 STORY ACTION (Anticipation -> Tap -> Transmit -> Recovery)
+  // COORDINATED ANIME.JS v4 + PIXELFX-TIMED STORY ACT
+  // Windup -> Sharp Key Contact + White Ignition Frame -> Fast-Out Ring & Spark Burst -> Recovery
   // -------------------------------------------------------------------------
   const rig = {
     lean: 0,
     armRaise: 0,
     keyPress: 0,
     dishBoost: 0,
+    dishRecoil: 0,
+    flash: 0,
     holoFlare: 0,
     screenBoost: 0,
   }
@@ -702,22 +810,26 @@ export function mountOutpostDiorama(
       pr.state.u = 0
       pr.state.alpha = 0
     }
+    sparkState.u = 0
+    sparkState.alpha = 0
     const tl = createTimeline({
       onComplete: () => {
         transmitting = false
       },
     })
-    // 1. Anticipation: engineer leans in & raises right forearm over transmit key; dish elevates
-    tl.add(rig, { lean: 0.24, armRaise: 0.28, dishBoost: 0.26, duration: 280, ease: "outQuad" }, 0)
-      // 2. Contact: forearm snaps down onto the glowing cyan console key; monitors & PCB flash!
-      .add(rig, { armRaise: -0.18, keyPress: 1, screenBoost: 1, holoFlare: 1, duration: 150, ease: "inOutQuad" }, 280)
-      .add(rig, { keyPress: 0, armRaise: 0.06, duration: 240, ease: "outBack(1.4)" }, 440)
-      // 3. Flight: 3 staggered telemetry signal rings soar out along the uplink dish axis!
-      .add(pulseRings[0].state, { u: [0, 1], alpha: [0.95, 0], duration: 1050, ease: "outCubic" }, 380)
-      .add(pulseRings[1].state, { u: [0, 1], alpha: [0.85, 0], duration: 1050, ease: "outCubic" }, 560)
-      .add(pulseRings[2].state, { u: [0, 1], alpha: [0.75, 0], duration: 1050, ease: "outCubic" }, 740)
-      // 4. Recovery: engineer settles back cleanly, dish eases to standby, monitors calm
-      .add(rig, { lean: 0, armRaise: 0, dishBoost: 0, screenBoost: 0, holoFlare: 0, duration: 920, ease: "outExpo" }, 960)
+    // 1. Anticipation wind-up
+    tl.add(rig, { lean: 0.24, armRaise: 0.30, dishBoost: 0.28, duration: 240, ease: "outQuad" }, 0)
+      // 2. Crisp contact + pixelfx white hero ignition flash + dish micro-recoil
+      .add(rig, { armRaise: -0.20, keyPress: 1, screenBoost: 1, holoFlare: 1, flash: 1, dishRecoil: 1, duration: 110, ease: "inOutQuad" }, 240)
+      .add(rig, { flash: 0, dishRecoil: 0, duration: 160, ease: "outExpo" }, 350)
+      .add(rig, { keyPress: 0, armRaise: 0.05, duration: 220, ease: "outBack(1.5)" }, 370)
+      // 3. Punchy fast-out telemetry rings + secondary spark bit spray
+      .add(pulseRings[0].state, { u: [0, 1], alpha: [1.0, 0], duration: 900, ease: "outExpo" }, 320)
+      .add(pulseRings[1].state, { u: [0, 1], alpha: [0.90, 0], duration: 920, ease: "outExpo" }, 460)
+      .add(pulseRings[2].state, { u: [0, 1], alpha: [0.80, 0], duration: 940, ease: "outExpo" }, 600)
+      .add(sparkState, { u: [0, 1], alpha: [1, 0], duration: 950, ease: "outQuart" }, 320)
+      // 4. Clean recovery
+      .add(rig, { lean: 0, armRaise: 0, dishBoost: 0, screenBoost: 0, holoFlare: 0, duration: 860, ease: "outExpo" }, 880)
     txTimeline = tl
   }
 
@@ -737,10 +849,10 @@ export function mountOutpostDiorama(
     const rw = Math.max(1, Math.round(viewW * dpr))
     const rh = Math.max(1, Math.round(viewH * dpr))
     rtFull.setSize(rw, rh)
-    // Logical pixel size: ~3 CSS px on desktop, ~2 CSS px on compact viewports (diorama-worlds rule)
+    // Logical pixel size: ~3 CSS px desktop, ~2 CSS px compact (diorama-worlds spec)
     const pxScale = viewW < 420 ? 2 : 3
-    const pw = Math.max(64, Math.round(viewW / pxScale))
-    const ph = Math.max(48, Math.round(viewH / pxScale))
+    const pw = Math.max(72, Math.round(viewW / pxScale))
+    const ph = Math.max(54, Math.round(viewH / pxScale))
     rtPixel.setSize(pw, ph)
     postMat.uniforms.uTexel.value.set(1 / rw, 1 / rh)
     postMat.uniforms.uRes.value.set(pw, ph)
@@ -757,49 +869,74 @@ export function mountOutpostDiorama(
 
   const drawFrame = (dt: number) => {
     elapsed += dt
-    // Periodic autonomous uplink story beat every 5.6s so the diorama stays vividly alive
     if (!reduce && !transmitting) {
       autoTimer += dt
-      if (autoTimer > 5.2) transmit()
+      if (autoTimer > 5.0) transmit()
     }
 
-    // Apply coordinated story transforms (all driven deterministically from rig + elapsed)
     torsoPivot.rotation.x = 0.08 + rig.lean
     headPivot.rotation.x = -0.14 - rig.lean * 0.45
     headPivot.rotation.y = Math.sin(elapsed * 0.55) * 0.14
     rShoulder.rotation.x = -rig.armRaise * 0.55
     rElbow.rotation.x = rig.armRaise * 0.95
-    txKey.position.y = 1.045 - rig.keyPress * 0.028
+    txKey.position.y = 1.035 - rig.keyPress * 0.028
 
-    matCode.emissiveIntensity = 0.95 + rig.screenBoost * 1.15
-    matWave.emissiveIntensity = 0.95 + rig.screenBoost * 1.35
-    matGreenLed.emissiveIntensity = 1.1 + 0.9 * (0.5 + 0.5 * Math.sin(elapsed * 5.2)) + rig.screenBoost * 1.4
-    cableMat.emissiveIntensity = 0.55 + rig.screenBoost * 1.8
+    matCode.emissiveIntensity = 1.05 + rig.screenBoost * 1.15
+    matWave.emissiveIntensity = 1.05 + rig.screenBoost * 1.35
+    matGreenLed.emissiveIntensity = 1.2 + 0.9 * (0.5 + 0.5 * Math.sin(elapsed * 5.2)) + rig.screenBoost * 1.4
+    cableMat.emissiveIntensity = 0.75 + rig.screenBoost * 1.8
 
-    // Observatory dome tracks the sky slowly; holo-planet orbits smoothly
-    obsDomePivot.rotation.y = -0.45 + Math.sin(elapsed * 0.34) * 0.65
-    holoGroup.position.y = 1.12 + Math.sin(elapsed * 1.4) * 0.045 + rig.holoFlare * 0.14
+    obsDomePivot.rotation.y = -0.32 + Math.sin(elapsed * 0.34) * 0.55
+    holoGroup.position.y = 1.16 + Math.sin(elapsed * 1.4) * 0.045 + rig.holoFlare * 0.14
     holoPlanet.rotation.y += dt * (0.55 + rig.holoFlare * 3.2)
     holoRing.rotation.z += dt * (0.35 + rig.holoFlare * 2.2)
-    holoMat.emissiveIntensity = 0.85 + rig.holoFlare * 1.1
-    holoLight.intensity = 1.8 + rig.holoFlare * 2.2
+    holoMat.emissiveIntensity = 0.95 + rig.holoFlare * 1.1
+    holoLight.intensity = 2.0 + rig.holoFlare * 2.2
 
-    // Dish azimuth sweep + elevation boost on transmit
-    dishAzimuth.rotation.y = -0.55 + Math.sin(elapsed * 0.42) * 0.32
-    dishTilt.rotation.x = -0.48 + rig.dishBoost * 0.34
-    matCyanGlow.emissiveIntensity = 1.45 + rig.screenBoost * 1.3
+    dishAzimuth.rotation.y = -0.55 + Math.sin(elapsed * 0.42) * 0.30
+    dishTilt.rotation.x = -0.46 + rig.dishBoost * 0.34 - rig.dishRecoil * 0.12
+    matCyanGlow.emissiveIntensity = 1.55 + rig.screenBoost * 1.4
 
+    // Hero white ignition flash
+    flashSphere.visible = rig.flash > 0.02
+    flashSphere.scale.setScalar(0.6 + rig.flash * 1.45)
+    flashMat.opacity = rig.flash * 0.95
+
+    // Expanding telemetry rings
     for (const pr of pulseRings) {
       pr.mesh.visible = pr.state.alpha > 0.01
-      pr.mesh.position.y = 0.86 + pr.state.u * 2.45
-      const sc = 0.6 + pr.state.u * 2.85
-      pr.mesh.scale.setScalar(sc)
+      pr.mesh.position.y = 0.88 + pr.state.u * 2.35
+      pr.mesh.scale.setScalar(0.55 + pr.state.u * 2.85)
       pr.mat.opacity = pr.state.alpha
     }
 
+    // Secondary pixelfx spark bits spraying along dish bore-sight
+    sparkInst.visible = sparkState.alpha > 0.02
+    if (sparkInst.visible) {
+      sparkMat.opacity = sparkState.alpha
+      for (let i = 0; i < SPARKS; i++) {
+        const sp = sparkSpecs[i]
+        const lu = Math.max(0, Math.min(1, (sparkState.u - sp.delay) * sp.speed * 1.35))
+        const spread = sp.rad * (0.35 + lu * 2.4)
+        const lift = 0.90 + lu * 2.55
+        const fadeScale = sp.size * Math.sin(Math.min(1, lu) * Math.PI)
+        dummy.position.set(Math.cos(sp.ang) * spread, lift, Math.sin(sp.ang) * spread)
+        dummy.rotation.set(lu * 4 + i, lu * 3, i)
+        dummy.scale.setScalar(Math.max(0.001, fadeScale))
+        dummy.updateMatrix()
+        sparkInst.setMatrixAt(i, dummy.matrix)
+      }
+      sparkInst.instanceMatrix.needsUpdate = true
+    }
+
     if (finish === "miniature") {
-      renderer.setRenderTarget(null)
+      renderer.setRenderTarget(rtFull)
+      renderer.clear()
       renderer.render(scene, camera)
+      postMat.uniforms.tColor.value = rtFull.texture
+      postMat.uniforms.uMode.value = 0
+      renderer.setRenderTarget(null)
+      renderer.render(postScene, postCam)
     } else if (finish === "blueprint") {
       renderer.setRenderTarget(rtFull)
       renderer.clear()
@@ -840,10 +977,7 @@ export function mountOutpostDiorama(
     onScreen = e.isIntersecting
     if (onScreen) {
       play()
-      if (!reduce && autoTimer === 0 && !transmitting) {
-        // Trigger a welcoming uplink burst shortly after entering view
-        autoTimer = 4.3
-      }
+      if (!reduce && autoTimer === 0 && !transmitting) autoTimer = 4.2
     } else {
       pause()
     }
@@ -853,14 +987,15 @@ export function mountOutpostDiorama(
   document.addEventListener("visibilitychange", onVisibility)
 
   resize()
-  // Reduced motion: show the telling still frame with one telemetry ring cleanly mid-flight
   if (reduce) {
     rig.lean = 0.14
-    rig.dishBoost = 0.16
-    pulseRings[0].state.u = 0.42
-    pulseRings[0].state.alpha = 0.8
-    pulseRings[1].state.u = 0.16
-    pulseRings[1].state.alpha = 0.55
+    rig.dishBoost = 0.18
+    pulseRings[0].state.u = 0.40
+    pulseRings[0].state.alpha = 0.85
+    pulseRings[1].state.u = 0.14
+    pulseRings[1].state.alpha = 0.60
+    sparkState.u = 0.35
+    sparkState.alpha = 0.8
     drawFrame(0)
   } else {
     drawFrame(0)
