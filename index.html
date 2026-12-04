@@ -72,14 +72,14 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        width: min(360px, 88vw);
+        width: min(440px, 92vw);
         transition: opacity 0.28s ease, transform 0.28s ease;
       }
       .boot-tag {
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        margin: 0 0 10px;
+        margin: 0 0 8px;
         font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         letter-spacing: 0.22em;
         text-transform: uppercase;
@@ -90,14 +90,16 @@
         height: 5px;
         border-radius: 1px;
         background: #f97316;
-        transition: background-color 0.2s ease;
+        transition: background-color 0.25s ease, box-shadow 0.25s ease;
       }
+      #boot.boot-armed .boot-led,
       #boot.boot-liftoff .boot-led {
         background: #4ade80;
+        box-shadow: 0 0 8px rgba(74, 222, 128, 0.75);
       }
       .boot-stage {
         position: relative;
-        width: min(360px, 86vw);
+        width: min(350px, 84vw);
         aspect-ratio: 180 / 150;
         display: grid;
         place-items: center;
@@ -121,13 +123,31 @@
         opacity: 0;
         pointer-events: none;
       }
+      .boot-slot {
+        position: relative;
+        display: grid;
+        align-items: start;
+        width: min(416px, 90vw);
+        min-height: 126px;
+        margin-top: 10px;
+      }
+      .boot-meta,
+      .boot-gate {
+        grid-area: 1 / 1;
+        transition: opacity 0.32s ease, transform 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+      }
       .boot-meta {
         width: min(288px, 82vw);
-        margin-top: 10px;
+        justify-self: center;
         font: 500 10px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         letter-spacing: 0.18em;
         text-transform: uppercase;
         color: #939db9;
+      }
+      #boot.boot-armed .boot-meta {
+        opacity: 0;
+        transform: translateY(-6px);
+        pointer-events: none;
       }
       .boot-row {
         display: flex;
@@ -177,6 +197,197 @@
         min-height: 1.4em;
         text-align: center;
         color: #b4bdd6;
+      }
+      /* Armed Standby — interactive mission-console launch choice */
+      .boot-gate {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        opacity: 0;
+        transform: translateY(10px);
+        pointer-events: none;
+      }
+      #boot.boot-armed .boot-gate {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+      }
+      #boot.boot-liftoff .boot-gate {
+        opacity: 0;
+        transform: translateY(-6px);
+        pointer-events: none;
+      }
+      .boot-gate-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        margin-bottom: 10px;
+        font: 600 10px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #939db9;
+      }
+      .boot-gate-ready {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #4ade80;
+      }
+      .boot-gate-ready::before {
+        content: "";
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #4ade80;
+        box-shadow: 0 0 8px rgba(74, 222, 128, 0.8);
+      }
+      .boot-choices {
+        display: grid;
+        grid-template-columns: 1.25fr 1fr;
+        gap: 10px;
+        width: 100%;
+      }
+      .boot-btn {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-height: 58px;
+        padding: 11px 14px;
+        border-radius: 14px;
+        border: 1px solid rgba(156, 172, 220, 0.22);
+        background: linear-gradient(180deg, rgba(15, 22, 44, 0.86), rgba(8, 12, 26, 0.92));
+        color: #eef2fa;
+        text-align: left;
+        cursor: pointer;
+        font-family: system-ui, -apple-system, sans-serif;
+        transition: border-color 0.22s ease, background 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .boot-btn:hover {
+        transform: translateY(-1.5px);
+      }
+      .boot-btn:active {
+        transform: translateY(0) scale(0.985);
+      }
+      .boot-btn:focus-visible {
+        outline: 2px solid #67e8f9;
+        outline-offset: 2px;
+      }
+      .boot-btn-audio {
+        border-color: rgba(103, 232, 249, 0.48);
+        background:
+          radial-gradient(ellipse 90% 100% at 15% 50%, rgba(103, 232, 249, 0.14), transparent 70%),
+          linear-gradient(180deg, rgba(16, 26, 52, 0.92), rgba(9, 14, 30, 0.96));
+        box-shadow:
+          0 0 0 1px rgba(103, 232, 249, 0.12) inset,
+          0 12px 28px -12px rgba(103, 232, 249, 0.42);
+      }
+      .boot-btn-audio:hover,
+      .boot-btn-audio:focus-visible {
+        border-color: rgba(103, 232, 249, 0.9);
+        box-shadow:
+          0 0 0 1px rgba(167, 139, 250, 0.25) inset,
+          0 14px 34px -10px rgba(103, 232, 249, 0.58),
+          0 0 24px -4px rgba(167, 139, 250, 0.32);
+      }
+      .boot-btn-silent {
+        color: #b4bdd6;
+      }
+      .boot-btn-silent:hover,
+      .boot-btn-silent:focus-visible {
+        border-color: rgba(238, 242, 250, 0.36);
+        color: #eef2fa;
+        background: linear-gradient(180deg, rgba(18, 25, 48, 0.9), rgba(10, 14, 30, 0.95));
+      }
+      .boot-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 2.5px;
+        width: 24px;
+        height: 22px;
+        flex-shrink: 0;
+      }
+      .boot-eq i {
+        display: block;
+        width: 2.5px;
+        height: 14px;
+        border-radius: 99px;
+        background: linear-gradient(180deg, #67e8f9, #a78bfa);
+        transform-origin: center;
+        animation: boot-wave 1.5s ease-in-out infinite;
+      }
+      .boot-eq i:nth-child(1) { animation-delay: 0s; height: 8px; }
+      .boot-eq i:nth-child(2) { animation-delay: 0.18s; height: 15px; }
+      .boot-eq i:nth-child(3) { animation-delay: 0.36s; height: 11px; }
+      .boot-eq i:nth-child(4) { animation-delay: 0.52s; height: 7px; }
+      .boot-btn-audio:hover .boot-eq i,
+      .boot-btn-audio:focus-visible .boot-eq i {
+        animation-duration: 0.72s;
+      }
+      .boot-mute-bars i {
+        display: block;
+        width: 2.5px;
+        height: 4px;
+        border-radius: 99px;
+        background: rgba(147, 157, 185, 0.65);
+        transition: background-color 0.2s ease;
+      }
+      .boot-btn-silent:hover .boot-mute-bars i {
+        background: rgba(238, 242, 250, 0.8);
+      }
+      .boot-btn-copy {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .boot-btn-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        line-height: 1.2;
+        white-space: nowrap;
+      }
+      .boot-btn-sub {
+        margin-top: 2px;
+        font: 500 9.5px/1.25 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #939db9;
+        white-space: nowrap;
+      }
+      .boot-btn-audio .boot-btn-sub {
+        color: #a5f3fc;
+      }
+      .boot-hint {
+        margin: 10px 0 0;
+        text-align: center;
+        font: 500 9.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #7d88a8;
+      }
+      .boot-hint kbd {
+        padding: 1px 4px;
+        border-radius: 4px;
+        border: 1px solid rgba(156, 172, 220, 0.24);
+        color: #b4bdd6;
+        font-family: inherit;
+      }
+      @media (max-width: 430px) {
+        .boot-choices {
+          grid-template-columns: 1fr;
+        }
+        .boot-btn {
+          min-height: 52px;
+        }
+      }
+      @keyframes boot-wave {
+        0%, 100% { transform: scaleY(0.42); opacity: 0.72; }
+        50% { transform: scaleY(1.12); opacity: 1; }
       }
       .boot-dot {
         position: fixed;
@@ -232,7 +443,8 @@
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        #boot::before {
+        #boot::before,
+        .boot-eq i {
           animation: none;
         }
       }
@@ -241,9 +453,9 @@
   </head>
   <body>
     <div id="boot">
-      <div class="boot-shell" aria-hidden="true">
-        <p class="boot-tag"><i class="boot-led"></i>Pad 39A &middot; Orbital Launch</p>
-        <div class="boot-stage">
+      <div class="boot-shell">
+        <p class="boot-tag" aria-hidden="true"><i class="boot-led"></i>Pad 39A &middot; Orbital Launch</p>
+        <div class="boot-stage" aria-hidden="true">
           <canvas id="boot-canvas" width="180" height="150"></canvas>
           <!-- Instant first-byte pixel silhouette before JS mounts the live 2-buffer canvas -->
           <svg class="boot-fallback" viewBox="0 0 180 150" shape-rendering="crispEdges">
@@ -255,15 +467,43 @@
             <rect x="86" y="54" width="4" height="4" fill="#67e8f9" />
           </svg>
         </div>
-        <div class="boot-meta">
-          <div class="boot-row">
-            <span id="boot-tminus" class="boot-tminus">T-00:05</span>
-            <p id="boot-pct" class="boot-pct">0%</p>
+        <div class="boot-slot">
+          <div class="boot-meta" aria-hidden="true">
+            <div class="boot-row">
+              <span id="boot-tminus" class="boot-tminus">T-00:05</span>
+              <p id="boot-pct" class="boot-pct">0%</p>
+            </div>
+            <div class="boot-bar">
+              <div id="boot-bar-fill" class="boot-bar-fill"></div>
+            </div>
+            <p id="boot-task" class="boot-task">Fueling boosters</p>
           </div>
-          <div class="boot-bar">
-            <div id="boot-bar-fill" class="boot-bar-fill"></div>
+
+          <div id="boot-gate" class="boot-gate" aria-hidden="true" inert>
+            <div class="boot-gate-head">
+              <span class="boot-gate-ready">T-00:00 &middot; Systems Ready</span>
+              <span>Welcome Aboard</span>
+            </div>
+            <div class="boot-choices" role="group" aria-label="Choose launch audio mode">
+              <button id="boot-launch-audio" type="button" class="boot-btn boot-btn-audio">
+                <span class="boot-icon boot-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="boot-btn-copy">
+                  <span class="boot-btn-title">Launch with Audio</span>
+                  <span class="boot-btn-sub">Cosmic soundscape</span>
+                </span>
+              </button>
+              <button id="boot-launch-silent" type="button" class="boot-btn boot-btn-silent">
+                <span class="boot-icon boot-mute-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="boot-btn-copy">
+                  <span class="boot-btn-title">Launch Silent</span>
+                  <span class="boot-btn-sub">Visuals only</span>
+                </span>
+              </button>
+            </div>
+            <p class="boot-hint">
+              Press <kbd>Enter</kbd> for audio or <kbd>M</kbd> for silent &middot; Toggle anytime
+            </p>
           </div>
-          <p id="boot-task" class="boot-task">Fueling boosters</p>
         </div>
       </div>
       <span class="boot-dot" aria-hidden="true"></span>

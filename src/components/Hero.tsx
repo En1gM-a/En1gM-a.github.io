@@ -11,6 +11,7 @@ import { filmUrl, filmVideo } from "../boot"
 import { useScramble } from "../hooks/useScramble"
 import { mountFilmStage, type FilmStage } from "../three/filmStage"
 import { profile } from "../data/content"
+import { soundEngine } from "../audio/engine"
 
 const NAME = "KARL'S"
 const WORD = "PORTFOLIO"
@@ -323,6 +324,7 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] })
   const y = useTransform(scrollYProgress, [0, 1], [0, -140])
   const opacity = useTransform(scrollYProgress, [0, 0.75], [1, 0])
+  const scale = useTransform(scrollYProgress, [0, 1], [1, 1.04])
   const online = stage >= STAGE.done
   const settled = stage >= STAGE.settle
   const text = useScramble(NAME, WORD, stage >= STAGE.decrypt, 900)
@@ -330,6 +332,11 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
   const [blip, setBlip] = useState(false)
   const [doneRun, setDoneRun] = useState(-1)
   const showFilm = stage >= STAGE.spark && doneRun !== run
+
+  // Drive synchronized Big Bang → Hero settle → deep-space ambient bed audio cues
+  useEffect(() => {
+    if (stage >= STAGE.spark) soundEngine.onIntroStage(stage)
+  }, [stage, run])
 
   // Choreographed arrival of Hero subtitle, CTAs, and top HUD via anime.js v4 when the shockwave settles
   useEffect(() => {
@@ -397,8 +404,8 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
       <ParticlePortrait src="/karl-grad.webp" active={settled} instant={skipped} />
 
       <motion.div
-        style={{ y, opacity }}
-        className={`gutter pointer-events-none absolute inset-0 z-40 flex flex-col ${
+        style={reduce ? { opacity } : { y, opacity, scale }}
+        className={`gutter pointer-events-none absolute inset-0 z-40 flex origin-bottom-left flex-col ${
           settled ? "items-start justify-end pb-[clamp(28px,7vh,84px)]" : "items-center justify-center"
         }`}
       >

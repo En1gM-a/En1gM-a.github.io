@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react"
-import { AnimatePresence, motion } from "motion/react"
+import { useEffect, useRef, useState } from "react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { CloseIcon, MenuIcon } from "./icons"
 import { profile } from "../data/content"
+import { useAudio } from "../audio/useAudio"
+import { soundEngine } from "../audio/engine"
 
 const LINKS = [
   { id: "home", label: "Home" },
@@ -10,6 +12,69 @@ const LINKS = [
   { id: "projects", label: "Projects" },
   { id: "contact", label: "Contact" },
 ]
+
+const BAR_WEIGHTS = [0.65, 1.0, 0.82, 0.55]
+
+/** Compact live-reactive HUD audio toggle (0 CPU when muted) */
+function AudioToggle() {
+  const { enabled, toggle } = useAudio()
+  const reduce = useReducedMotion()
+  const bars = useRef<(HTMLSpanElement | null)[]>([])
+
+  useEffect(() => {
+    if (!enabled || reduce) return
+    let raf = 0
+    const tick = (now: number) => {
+      const lvl = soundEngine.getLevel()
+      const t = now * 0.0032
+      for (let i = 0; i < BAR_WEIGHTS.length; i++) {
+        const el = bars.current[i]
+        if (!el) continue
+        const breath = 0.28 + 0.18 * Math.sin(t * (1.2 + i * 0.35) + i * 1.4)
+        const scale = Math.min(1, Math.max(0.2, (breath + lvl * 0.95) * BAR_WEIGHTS[i]))
+        el.style.transform = `scaleY(${scale.toFixed(3)})`
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(raf)
+      for (const el of bars.current) if (el) el.style.transform = ""
+    }
+  }, [enabled, reduce])
+
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={enabled ? "Mute site audio" : "Enable site audio"}
+      aria-pressed={enabled}
+      aria-keyshortcuts="m"
+      title={enabled ? "Sound on (M to mute)" : "Sound muted (M to enable)"}
+      className={`group flex min-h-10 items-center gap-2 rounded-full border px-3 font-mono text-[10px] tracking-[0.16em] uppercase backdrop-blur-md transition-[border-color,background-color,color] ${
+        enabled
+          ? "border-cyan/45 bg-cyan/10 text-ink hover:border-cyan/80 hover:bg-cyan/18"
+          : "border-white/20 bg-void/65 text-dim hover:border-white/35 hover:text-ink"
+      }`}
+    >
+      <span aria-hidden className="flex h-3.5 items-center gap-[2.5px]">
+        {BAR_WEIGHTS.map((w, i) => (
+          <span
+            key={i}
+            ref={(el) => {
+              bars.current[i] = el
+            }}
+            className={`block w-[2px] origin-center rounded-full transition-colors ${
+              enabled ? "h-3.5 bg-gradient-to-t from-violet to-cyan" : "h-1 bg-dim/70 group-hover:bg-ink/80"
+            }`}
+            style={enabled && reduce ? { transform: `scaleY(${(w * 0.72).toFixed(2)})` } : undefined}
+          />
+        ))}
+      </span>
+      <span className="hidden sm:inline">{enabled ? "Audio" : "Muted"}</span>
+    </button>
+  )
+}
 
 export function Nav({ visible }: { visible: boolean }) {
   const [active, setActive] = useState("home")
@@ -44,13 +109,18 @@ export function Nav({ visible }: { visible: boolean }) {
     return () => window.removeEventListener("keydown", onKey)
   }, [open])
 
-  // The number keys 1-5 go to the sections the way the links do, hyperspace jump and all
+  // The number keys 1-5 go to the sections the way the links do, hyperspace jump and all; M toggles audio
   useEffect(() => {
     if (!visible) return
     const onKey = (e: KeyboardEvent) => {
-      const link = LINKS[Number(e.key) - 1]
-      if (!link || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
       if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return
+      if (e.key === "m" || e.key === "M") {
+        soundEngine.toggleFromNav()
+        return
+      }
+      const link = LINKS[Number(e.key) - 1]
+      if (!link) return
       document.querySelector<HTMLAnchorElement>(`header a[href="#${link.id}"]`)?.click()
     }
     window.addEventListener("keydown", onKey)
@@ -61,53 +131,60 @@ export function Nav({ visible }: { visible: boolean }) {
     <motion.header
       className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color] duration-300 ${
         scrolled
-          ? "border-b border-line bg-void/78 backdrop-blur-xl"
-          : "border-b border-transparent bg-gradient-to-b from-void/75 via-void/30 to-transparent"
+          ? "border-b border-line bg-deep/52 backdrop-blur-xl backdrop-saturate-150"
+          : "border-b border-transparent bg-gradient-to-b from-void/70 via-void/25 to-transparent"
       }`}
       initial={{ opacity: 0, y: -12 }}
       animate={visible ? { opacity: 1, y: 0 } : { opacity: 0, y: -12 }}
       transition={{ duration: visible ? 0.6 : 0.14, ease: "easeOut" }}
       inert={!visible}
     >
-      <nav aria-label="Primary" className="gutter flex h-16 items-center justify-between">
+      <nav aria-label="Primary" className="gutter flex h-16 items-center justify-between gap-3">
         <a href="#home" className="flex min-h-11 items-center text-[13px] font-extrabold tracking-[0.18em] uppercase drop-shadow-[0_1px_10px_rgba(3,4,9,0.85)]">
           {profile.name}
         </a>
 
-        <ul className="hidden items-center gap-1 md:flex">
-          {LINKS.map((l, i) => (
-            <li key={l.id}>
-              <a
-                href={`#${l.id}`}
-                aria-keyshortcuts={String(i + 1)}
-                aria-current={active === l.id ? "location" : undefined}
-                className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase drop-shadow-[0_1px_8px_rgba(3,4,9,0.85)] transition-colors ${
-                  active === l.id ? "text-ink" : "text-dim hover:text-ink"
-                }`}
-              >
-                {l.label}
-                {active === l.id && (
-                  <motion.span
-                    layoutId="nav-underline"
-                    className="absolute inset-x-3 -bottom-0.5 h-px bg-cyan"
-                    transition={{ type: "spring", bounce: 0.2, visualDuration: 0.35 }}
-                  />
-                )}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <div className="flex items-center gap-2 md:gap-4">
+          <ul className="hidden items-center gap-1 md:flex">
+            {LINKS.map((l, i) => (
+              <li key={l.id}>
+                <a
+                  href={`#${l.id}`}
+                  aria-keyshortcuts={String(i + 1)}
+                  aria-current={active === l.id ? "location" : undefined}
+                  className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase drop-shadow-[0_1px_8px_rgba(3,4,9,0.85)] transition-colors ${
+                    active === l.id ? "text-ink" : "text-dim hover:text-ink"
+                  }`}
+                >
+                  {l.label}
+                  {active === l.id && (
+                    <motion.span
+                      layoutId="nav-underline"
+                      className="absolute inset-x-3 -bottom-0.5 h-px bg-cyan"
+                      transition={{ type: "spring", bounce: 0.2, visualDuration: 0.35 }}
+                    />
+                  )}
+                </a>
+              </li>
+            ))}
+          </ul>
 
-        <button
-          type="button"
-          className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/65 backdrop-blur-md transition-colors hover:border-cyan/50 md:hidden"
-          aria-label={open ? "Close menu" : "Open menu"}
-          aria-expanded={open}
-          aria-controls="mobile-menu"
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? <CloseIcon /> : <MenuIcon />}
-        </button>
+          <AudioToggle />
+
+          <button
+            type="button"
+            className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/65 backdrop-blur-md transition-colors hover:border-cyan/50 md:hidden"
+            aria-label={open ? "Close menu" : "Open menu"}
+            aria-expanded={open}
+            aria-controls="mobile-menu"
+            onClick={() => {
+              soundEngine.playUiTick()
+              setOpen((o) => !o)
+            }}
+          >
+            {open ? <CloseIcon /> : <MenuIcon />}
+          </button>
+        </div>
       </nav>
 
       <AnimatePresence>

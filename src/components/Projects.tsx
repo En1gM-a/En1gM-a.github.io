@@ -16,6 +16,7 @@ import { ProjectPreview } from "./previews"
 import { useTilt } from "./fx/useTilt"
 import { galaxyBus } from "../three/bus"
 import { bootDone } from "../boot"
+import { soundEngine } from "../audio/engine"
 import type { Voyage as VoyageScene } from "../three/voyage"
 import { archive, profile, projects, type Project } from "../data/content"
 
@@ -296,6 +297,8 @@ function Voyage({ wide }: { wide: boolean }) {
   const [inspecting, setInspecting] = useState(false)
   const sceneRef = useRef<VoyageScene | null>(null)
 
+  const prevInspectRef = useRef(inspecting)
+
   useMotionValueEvent(route, "change", (v) => {
     const idx = Math.round(v)
     setActive((prev) => {
@@ -303,13 +306,18 @@ function Voyage({ wide }: { wide: boolean }) {
         setInspecting(false)
         sceneRef.current?.setInspect(false)
         sceneRef.current?.pulseArrival(idx)
+        soundEngine.playPlanetLock()
       }
       return idx
     })
     setNext(Math.min(n - 1, Math.floor(v) + 1))
+    soundEngine.setVoyageState({ route: v, wide })
   })
   // The background galaxy steps back and joins the jump while the voyage owns the screen
-  useMotionValueEvent(warp, "change", (v) => galaxyBus.warp(v * 0.5))
+  useMotionValueEvent(warp, "change", (v) => {
+    galaxyBus.warp(v * 0.5)
+    soundEngine.setVoyageState({ warp: v, wide })
+  })
   useEffect(() => {
     const update = () => {
       const inside = entryRaw.get() * (1 - exit.get())
@@ -317,6 +325,7 @@ function Voyage({ wide }: { wide: boolean }) {
       galaxyBus.dim.set(1 - inside)
       // Only one 3D scene renders at a time once the voyage fills the screen
       galaxyBus.pause(inside > 0.97)
+      soundEngine.setVoyageState({ inside, route: route.get(), warp: warp.get(), wide })
     }
     const a = entryRaw.on("change", update)
     const b = exit.on("change", update)
@@ -327,8 +336,9 @@ function Voyage({ wide }: { wide: boolean }) {
       galaxyBus.dim.set(1)
       galaxyBus.warp(0)
       galaxyBus.pause(false)
+      soundEngine.setVoyageState({ inside: 0, warp: 0, inspecting: false, dragVel: 0 })
     }
-  }, [entryRaw, exit])
+  }, [entryRaw, exit, route, warp, wide])
 
   useEffect(() => {
     let scene: VoyageScene | null = null
@@ -342,6 +352,7 @@ function Voyage({ wide }: { wide: boolean }) {
           tall: !wide,
           read: () => ({ p: route.get(), warp: warp.get(), entry: entry.get() }),
           onReady: () => bootDone("voyage"),
+          onDragVelocity: (dragVel) => soundEngine.setVoyageState({ dragVel }),
         })
         sceneRef.current = scene
         // Without WebGL there is nothing to wait for
@@ -358,13 +369,18 @@ function Voyage({ wide }: { wide: boolean }) {
   // Sync interactive close-up planet inspection & Esc shortcut
   useEffect(() => {
     sceneRef.current?.setInspect(inspecting)
+    soundEngine.setVoyageState({ inspecting, dragVel: 0, wide })
+    if (prevInspectRef.current !== inspecting) {
+      prevInspectRef.current = inspecting
+      soundEngine.playInspect(inspecting)
+    }
     if (!inspecting) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setInspecting(false)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [inspecting])
+  }, [inspecting, wide])
 
   // anime.js v4 staggered telemetry arrival whenever a new planet destination locks in
   useEffect(() => {
@@ -480,7 +496,10 @@ function Voyage({ wide }: { wide: boolean }) {
                 <li key={p.code}>
                   <button
                     type="button"
-                    onClick={() => travelTo(i)}
+                    onClick={() => {
+                      soundEngine.playUiTick()
+                      travelTo(i)
+                    }}
                     aria-current={active === i ? "step" : undefined}
                     className="group flex size-11 flex-col items-center justify-center"
                   >
@@ -562,7 +581,12 @@ export function Projects() {
     .map(([n, word]) => `${n} ${word}`)
 
   return (
-    <section id="projects" className="relative scroll-mt-16 pt-24 sm:pt-32">
+    <motion.section
+      id="projects"
+      onViewportEnter={() => soundEngine.preloadPlanets()}
+      viewport={{ once: true, margin: "1600px" }}
+      className="relative scroll-mt-16 pt-24 sm:pt-32"
+    >
       <div className="gutter">
         <SectionHeading
           title="Projects"
@@ -575,7 +599,7 @@ export function Projects() {
       <div className="gutter pt-8 pb-24 sm:pb-32">
         <motion.aside
           {...reveal}
-          className="panel flex flex-col justify-between gap-6 rounded-3xl p-6 sm:flex-row sm:items-center sm:p-8"
+          className="panel panel-interactive brackets relative flex flex-col justify-between gap-6 rounded-3xl p-6 sm:flex-row sm:items-center sm:p-8"
           aria-label="More projects"
         >
           <div>
@@ -606,6 +630,6 @@ export function Projects() {
           </a>
         </motion.aside>
       </div>
-    </section>
+    </motion.section>
   )
 }

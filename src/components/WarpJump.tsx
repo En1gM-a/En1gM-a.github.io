@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { galaxyBus } from "../three/bus"
+import { soundEngine } from "../audio/engine"
+import { notifyTeleport } from "../scrollKinematics"
+import { holdScroll, snapSmoothScroll } from "../smoothScroll"
 
 const DURATION = 1.05 // seconds, the whole jump
 const CUT = 0.46 // fraction of the jump at which the page cuts to the target, while the screen is covered
@@ -75,7 +78,9 @@ export function WarpJump() {
       c: Math.random() < 0.62 ? 0 : Math.random() < 0.6 ? 1 : 2,
     }))
 
+    holdScroll(true)
     galaxyBus.warp(1)
+    soundEngine.playWarpJump()
     let raf = 0
     let cut = false
     const start = performance.now()
@@ -110,11 +115,14 @@ export function WarpJump() {
       }
       if (!cut && t >= CUT) {
         cut = true
+        notifyTeleport()
         arriveAt(jump.id)
+        snapSmoothScroll(window.scrollY)
         galaxyBus.warp(0)
       }
       if (t < 1) raf = requestAnimationFrame(frame)
       else {
+        holdScroll(false)
         active.current = false
         setJump(null)
       }
@@ -122,6 +130,7 @@ export function WarpJump() {
     raf = requestAnimationFrame(frame)
     return () => {
       cancelAnimationFrame(raf)
+      holdScroll(false)
       galaxyBus.warp(0)
       active.current = false
     }

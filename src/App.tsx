@@ -12,6 +12,8 @@ import { Contact } from "./components/Contact"
 import { BlackHole } from "./components/BlackHole"
 import { ArrowUp } from "./components/icons"
 import { preloadHoleFilm } from "./components/hole"
+import { soundEngine } from "./audio/engine"
+import { startScrollFlight } from "./audio/scrollFlight"
 import { WarpJump } from "./components/WarpJump"
 import { STAGE, useIntro } from "./hooks/useIntro"
 import { profile } from "./data/content"
@@ -36,6 +38,8 @@ export default function App() {
   const [falling, setFalling] = useState(false)
   // Smooth (inertial) wheel scrolling, except with reduced motion
   useEffect(() => (reduce ? undefined : startSmoothScroll()), [reduce])
+  // Velocity-reactive cosmic drift audio while scrolling through space
+  useEffect(() => (online ? startScrollFlight() : undefined), [online])
 
   // "Back to orbit": a black hole takes the page and the Big Bang replays from its singularity (a plain jump with reduced motion)
   const backToOrbit = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -74,11 +78,18 @@ export default function App() {
         </div>
       </main>
 
-      {/* The film behind "Back to orbit" loads as the footer comes near, so only visitors who get this far fetch it */}
+      {/* The film & audio behind "Back to orbit" load as the footer comes near, so only visitors who get this far fetch them */}
       <motion.footer
-        onViewportEnter={reduce ? undefined : preloadHoleFilm}
+        onViewportEnter={
+          reduce
+            ? undefined
+            : () => {
+                preloadHoleFilm()
+                soundEngine.preloadBlackHole()
+              }
+        }
         viewport={{ once: true, margin: "3000px" }}
-        className="gutter flex flex-col gap-3 border-t border-line bg-void/55 py-7 font-mono text-xs text-dim backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between"
+        className="gutter flex flex-col gap-3 border-t border-line bg-deep/40 py-7 font-mono text-xs text-dim backdrop-blur-md backdrop-saturate-150 sm:flex-row sm:items-center sm:justify-between"
       >
         <p>
           © {new Date().getFullYear()} {profile.name} <span className="text-cyan">//</span> Transmission end

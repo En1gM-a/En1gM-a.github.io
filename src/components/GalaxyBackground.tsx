@@ -34,7 +34,7 @@ export function GalaxyBackground({ shown, arrived }: { shown: boolean; arrived: 
           reduce: !!reduce,
           mobile: window.matchMedia("(max-width: 767px), (pointer: coarse)").matches,
           // A couple of rendered frames compile the suit's shaders before the loader lets go
-          onSuit: () => afterFrames(2, () => bootDone("suit")),
+          onSuit: () => afterFrames(2, () => !cancelled && bootDone("suit")),
         })
         if (!g) return fallback()
         galaxy.current = g
@@ -42,7 +42,7 @@ export function GalaxyBackground({ shown, arrived }: { shown: boolean; arrived: 
         // A scene created after the intro finished must arrive straight away
         if (arrivedRef.current) g.arrive(true)
         setReady(true)
-        g.ready.then(() => afterFrames(2, () => bootDone("galaxy")))
+        g.ready.then(() => afterFrames(2, () => !cancelled && bootDone("galaxy")))
       })
       .catch(fallback)
     return () => {

@@ -7,6 +7,8 @@ import { PULL, PULL_FROM, holeFilm, holeVideo } from "./hole"
 import { mountFilmStage } from "../three/filmStage"
 import { galaxyBus } from "../three/bus"
 import { holdScroll } from "../smoothScroll"
+import { notifyTeleport } from "../scrollKinematics"
+import { soundEngine } from "../audio/engine"
 
 const FALLBACK_BLACKOUT_AT = 2300 // ms: live-drawn shader fallback timing
 const REVEAL_AFTER = 250
@@ -175,6 +177,7 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
     }
 
     holdScroll(true)
+    soundEngine.playBlackHole(false)
     const hold = (e: Event) => e.preventDefault()
     window.addEventListener("wheel", hold, { passive: false })
     window.addEventListener("touchmove", hold, { passive: false })
@@ -203,11 +206,13 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
           100,
         )
         // 3.00..3.52 s: Inside pure #030409 void, a collapsing pinch ring ignites the violet singularity
+        .call(() => soundEngine.playBlackHolePinch(), 3000)
         .add(stage.params, { singularity: 1, duration: 520, ease: "outExpo" }, 3000)
         // 3.48 s: Silently restore DOM, scroll to top, and mount Big Bang at frame 0 (same violet star)
         .call(() => {
           release()
           galaxyBus.warp(0)
+          notifyTeleport()
           handlers.current.onBlackout()
         }, 3480)
         // 3.60..3.98 s: Cross-dissolve our centered violet singularity cleanly into big-bang.mp4's
@@ -217,6 +222,7 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
 
     return () => {
       scope.revert()
+      soundEngine.stopBlackHolePlunge()
       release()
       galaxyBus.warp(0)
       stage.dispose()
@@ -230,6 +236,7 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
   useEffect(() => {
     if (!useFallback) return
     holdScroll(true)
+    soundEngine.playBlackHole(true)
     const hold = (e: Event) => e.preventDefault()
     window.addEventListener("wheel", hold, { passive: false })
     window.addEventListener("touchmove", hold, { passive: false })
@@ -237,7 +244,9 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
     const tl = createTimeline()
     const release = attachSpaghettify(tl)
     const b = window.setTimeout(() => {
+      soundEngine.stopBlackHolePlunge(0.12)
       release()
+      notifyTeleport()
       handlers.current.onBlackout()
     }, FALLBACK_BLACKOUT_AT)
     const r = window.setTimeout(() => setReveal(true), FALLBACK_BLACKOUT_AT + REVEAL_AFTER)
@@ -245,6 +254,7 @@ export function BlackHole({ onBlackout, onDone }: { onBlackout: () => void; onDo
 
     return () => {
       tl.revert()
+      soundEngine.stopBlackHolePlunge()
       window.clearTimeout(b)
       window.clearTimeout(r)
       window.clearTimeout(c)

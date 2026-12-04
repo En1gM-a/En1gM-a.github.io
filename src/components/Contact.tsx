@@ -3,7 +3,9 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { CheckIcon, CopyIcon, FacebookIcon, GitHubIcon, MailIcon } from "./icons"
 import { Magnetic } from "./fx/Magnetic"
+import { DepthLayer } from "./fx/DepthLayer"
 import { galaxyBus } from "../three/bus"
+import { soundEngine } from "../audio/engine"
 import type { DioramaFinish, OutpostDiorama } from "../three/diorama"
 import { profile } from "../data/content"
 
@@ -53,6 +55,7 @@ export function Contact() {
 
   const triggerUplink = () => {
     dioramaRef.current?.transmit()
+    soundEngine.playOutpostTx()
     setPings((n) => n + 1)
   }
 
@@ -60,6 +63,7 @@ export function Contact() {
     triggerUplink()
     try {
       await navigator.clipboard.writeText(profile.email)
+      soundEngine.playUiConfirm()
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
     } catch {
@@ -72,7 +76,8 @@ export function Contact() {
       <SectionHeading title="Contact" note="Email is the best way to reach me. GitHub and Facebook are below." />
 
       <div className="grid items-stretch gap-6 lg:grid-cols-12">
-        <motion.div {...reveal} className="panel brackets relative flex flex-col justify-between overflow-hidden rounded-2xl lg:col-span-7">
+        <DepthLayer offset={12} className="flex lg:col-span-7">
+          <motion.div {...reveal} className="panel panel-interactive brackets relative flex flex-1 flex-col justify-between overflow-hidden rounded-2xl">
           <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-dim sm:px-9">
             <span className="text-cyan">$</span> ping karl --channel=secure
             <br />
@@ -154,14 +159,16 @@ export function Contact() {
               </a>
             </div>
           </div>
-        </motion.div>
+          </motion.div>
+        </DepthLayer>
 
         {/* Interactive 3D Miniature Diorama — Orbital Uplink Outpost */}
-        <motion.div
-          {...reveal}
-          transition={{ ...reveal.transition, delay: 0.08 }}
-          className="panel brackets relative flex flex-col overflow-hidden rounded-2xl lg:col-span-5"
-        >
+        <DepthLayer offset={22} className="flex lg:col-span-5">
+          <motion.div
+            {...reveal}
+            transition={{ ...reveal.transition, delay: 0.08 }}
+            className="panel panel-interactive brackets relative flex flex-1 flex-col overflow-hidden rounded-2xl"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
             <p className="label flex items-center gap-2 text-[10px]">
               <span className="size-1.5 rounded-full bg-cyan" />
@@ -172,7 +179,10 @@ export function Contact() {
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setFinish(f.id)}
+                  onClick={() => {
+                    if (finish !== f.id) soundEngine.playUiTick()
+                    setFinish(f.id)
+                  }}
                   aria-pressed={finish === f.id}
                   className={`min-h-8 rounded-full border px-3 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${
                     finish === f.id ? "border-cyan/45 bg-cyan/20 text-ink" : "border-transparent text-dim hover:text-ink"
@@ -197,10 +207,10 @@ export function Contact() {
             }}
             className="relative aspect-[4/3] w-full flex-1 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan focus-visible:ring-inset lg:min-h-[300px]"
           >
-            {/* Subtle dark stage scrim isolates the sunlit miniature outpost cleanly from the starry nebula behind */}
+            {/* Soft radial vignette keeps the sunlit miniature outpost legible while letting cosmic glass breathe */}
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_78%_76%_at_50%_54%,rgb(4_7_18/0.86)_0%,rgb(6_10_24/0.58)_62%,transparent_100%)]"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_74%_72%_at_50%_54%,rgb(4_7_18/0.62)_0%,rgb(6_10_24/0.32)_62%,transparent_100%)]"
             />
             <div ref={dioramaHost} className="absolute inset-0" />
             {fallback && (
@@ -214,7 +224,8 @@ export function Contact() {
             <span>{reduce ? "Static diorama view" : "Tap outpost to transmit"}</span>
             <span className="text-cyan tabular-nums">{pings > 0 ? `TX #${String(pings).padStart(2, "0")}` : "3D · LIVE"}</span>
           </div>
-        </motion.div>
+          </motion.div>
+        </DepthLayer>
       </div>
     </section>
   )

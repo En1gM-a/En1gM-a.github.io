@@ -1,5 +1,10 @@
 import * as THREE from "three"
 import { animate } from "animejs"
+import { scrollKinematics } from "../scrollKinematics"
+import { spaceEnvironment } from "./env"
+import { createFlightCurves, createSectionAnchors, mapScrollToFlightU } from "./flightPath"
+import { createCameraComposer } from "./cameraComposer"
+import { createCorridor } from "./corridor"
 import { createProps } from "./props"
 
 export type Galaxy = {
@@ -66,7 +71,6 @@ const skyDomeFragment = /* glsl */ `
 
   void main() {
     vec3 d = normalize(vDir);
-    // Tilt the Milky Way plane diagonally across the viewport
     vec3 galNormal = normalize(vec3(0.42, 0.84, -0.34));
     float lat = dot(d, galNormal);
     float band = exp(-lat * lat * 10.5);
@@ -77,10 +81,8 @@ const skyDomeFragment = /* glsl */ `
     float n2 = fbm3(flow * 1.9 + vec3(n1 * 1.45, -n1 * 1.15, 4.2));
     float n3 = fbm3(flow * 3.2 + vec3(7.3, n2 * 1.6, 2.1));
 
-    // Dark Great Rift absorption lane carving deep black space down the galactic equator
     float rift = smoothstep(0.40, 0.70, n3) * exp(-lat * lat * 18.0);
 
-    // Rich deep-space jewel regions contrasted against pitch-dark intergalactic voids
     vec3 deepIndigo = vec3(0.025, 0.045, 0.14);
     vec3 tealGas    = vec3(0.04, 0.34, 0.46);
     vec3 violetGas  = vec3(0.22, 0.09, 0.46);
@@ -98,12 +100,10 @@ const skyDomeFragment = /* glsl */ `
     col += roseGas * roseMask * (0.16 + 0.62 * band);
     col += goldCore * warmMask * 0.44;
 
-    // Fine luminous star-cloud filaments along the galactic ridge
     float ridge = pow(smoothstep(0.38, 0.88, n2), 2.2) * band;
     col += vec3(0.38, 0.56, 0.86) * ridge * 0.32;
     col *= 1.0 - rift * 0.82;
 
-    // Keep voids velvety black so stars, galaxies, and UI copy stay high-contrast
     float gain = (0.28 + 0.24 * uDim) * (1.0 + uBloom * 0.45);
     vec3 lit = (col / (1.0 + col * 0.45)) * gain;
     float alpha = clamp(max(lit.r, max(lit.g, lit.b)) * 1.4, 0.0, 1.0);
@@ -161,7 +161,6 @@ const distantGalaxyFragment = /* glsl */ `
 
   void main() {
     vec2 uv = (vUv - 0.5) * 2.0;
-    // Project onto an inclined galactic disc
     vec2 p = vec2(uv.x, uv.y / max(0.14, uTilt));
     float r = length(p);
     float diskEdge = 1.0 - smoothstep(0.32, 0.96, length(uv));
@@ -173,15 +172,12 @@ const distantGalaxyFragment = /* glsl */ `
     float spiralWave = 0.5 + 0.5 * cos(ang * uArms - logR * uSpin + (turb - 0.5) * 2.6);
     float arms = pow(spiralWave, 2.1) * exp(-r * 2.35) * smoothstep(0.05, 0.24, r);
 
-    // Compact glowing bulge + soft elliptical halo
     float core = exp(-r * r * 18.0) * 1.35 + exp(-length(uv * vec2(1.0, 1.5)) * 4.5) * 0.55;
     float halo = exp(-r * 2.6) * 0.34;
 
-    // Star-forming H-II pink/cyan knots dotted along the spiral ridges
     float clumpy = smoothstep(0.56, 0.86, fbm2(p * 11.5 + vec2(ang * 0.6, r * 3.0)));
     float knots = arms * clumpy * 1.25;
 
-    // Optional dark equatorial dust lane (classic Sombrero / Andromeda silhouette)
     float lane = exp(-pow((uv.y + 0.035) * 13.0, 2.0)) * smoothstep(0.95, 0.15, abs(uv.x)) * (0.65 + 0.35 * turb);
 
     vec3 col = uCore * core + mix(uCore, uArm, smoothstep(0.1, 0.65, r)) * (arms * 1.15 + halo);
@@ -197,6 +193,7 @@ const distantGalaxyFragment = /* glsl */ `
 const galaxyVertex = /* glsl */ `
   uniform float uTime;
   uniform float uSize;
+  uniform float uMaxSize;
   uniform float uWarp;
   uniform float uDim;
   attribute float aScale;
@@ -206,16 +203,18 @@ const galaxyVertex = /* glsl */ `
 
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
-    // Differential rotation: inner stars orbit faster than the arms
+    // Differential rotation: inner stars orbit faster than the outer rim
     float r = length(world.xz);
-    float angle = atan(world.x, world.z) + uTime * (0.9 / (r + 0.8)) * 0.18;
+    float angle = atan(world.x, world.z) + uTime * (1.2 / (r + 1.4)) * 0.16;
     world.x = sin(angle) * r;
     world.z = cos(angle) * r;
     vec4 view = viewMatrix * world;
     gl_Position = projectionMatrix * view;
-    gl_PointSize = uSize * aScale * (1.0 + uWarp * 1.6) / -view.z;
+    float depth = max(1.2, -view.z);
+    float nearSoft = smoothstep(0.8, 3.2, -view.z);
+    gl_PointSize = clamp(uSize * aScale * (1.0 + uWarp * 1.6) / depth, 1.1, uMaxSize);
     vColor = color;
-    vTwinkle = (0.65 + 0.35 * sin(uTime * (1.5 + aSeed * 3.0) + aSeed * 40.0)) * uDim;
+    vTwinkle = (0.65 + 0.35 * sin(uTime * (1.5 + aSeed * 3.0) + aSeed * 40.0)) * uDim * nearSoft;
   }
 `
 
@@ -243,7 +242,7 @@ const starsVertex = /* glsl */ `
   void main() {
     vec4 view = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * view;
-    gl_PointSize = uSize * aScale * (310.0 / -view.z);
+    gl_PointSize = uSize * aScale * (340.0 / max(10.0, -view.z));
     vColor = aColor;
     vAlpha = (0.52 + 0.48 * sin(uTime * (0.65 + aSeed * 2.1) + aSeed * 90.0)) * uDim;
   }
@@ -262,20 +261,20 @@ const starsFragment = /* glsl */ `
   }
 `
 
-// Space dust in a tunnel around the viewer, DEPTH units long. It drifts toward them as the page scrolls and
-// wraps round to the far end, so scrolling reads as flying through space: the near-field parallax
-// emotion-agency.com gets from its rocks and grass. Each speck is a line, a dot at rest, a streak in a hurry
-const DEPTH = 40
+// Bidirectional near-field space dust tunnel: streams forward on scroll down, reverses smoothly on scroll up
+const DEPTH = 44
+const DEPTH_F = DEPTH.toFixed(1)
+const DEPTH_MID_F = (DEPTH * 0.55).toFixed(1)
 const dustVertex = /* glsl */ `
-  uniform float uTravel; // how far the viewer has flown, in units
-  uniform float uStreak; // trail length, from how fast they are flying
-  attribute float aEnd;  // 0 the speck, 1 the far end of its trail
+  uniform float uTravel;
+  uniform float uStreak;
+  attribute float aEnd;
   varying float vFade;
   void main() {
     vec3 p = position;
-    p.z = mod(p.z + uTravel, ${DEPTH}.0) - ${DEPTH}.0 - aEnd * uStreak;
-    // Faint far off, brightest close by, gone before it reaches the lens; the trail fades behind it
-    vFade = smoothstep(-${DEPTH}.0, -${DEPTH * 0.55}.0, p.z) * (1.0 - smoothstep(-2.5, -0.6, p.z)) * (1.0 - aEnd * 0.85);
+    float wrapped = mod(mod(p.z + uTravel, ${DEPTH_F}) + ${DEPTH_F}, ${DEPTH_F});
+    p.z = wrapped - ${DEPTH_F} - aEnd * uStreak;
+    vFade = smoothstep(-${DEPTH_F}, -${DEPTH_MID_F}, p.z) * (1.0 - smoothstep(-2.6, -0.65, p.z)) * (1.0 - aEnd * 0.85);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `
@@ -283,13 +282,13 @@ const dustFragment = /* glsl */ `
   uniform float uOpacity;
   varying float vFade;
   void main() {
-    gl_FragColor = vec4(vec3(0.78, 0.86, 1.0), vFade * uOpacity);
+    gl_FragColor = vec4(vec3(0.78, 0.88, 1.0), vFade * uOpacity);
   }
 `
-// Units flown per px scrolled: about half the tunnel per screen
-const FLIGHT = 0.022
 
-/** Soft radial blob drawn on a canvas, used for the core glow and nebula clouds */
+const FLIGHT_VEL = 0.018
+
+/** Soft radial blob drawn on a canvas, used for the core glow and disc nebula clouds */
 function cloudTexture(inner: string, outer: string, noise = 0) {
   const size = 256
   const c = document.createElement("canvas")
@@ -302,7 +301,6 @@ function cloudTexture(inner: string, outer: string, noise = 0) {
   ctx.fillStyle = g
   ctx.fillRect(0, 0, size, size)
   if (noise) {
-    // Wispy structure: dim random blobs knocked out of the gradient
     ctx.globalCompositeOperation = "destination-out"
     for (let i = 0; i < noise; i++) {
       const x = Math.random() * size
@@ -320,8 +318,9 @@ function cloudTexture(inner: string, outer: string, noise = 0) {
   return tex
 }
 
+/** Enlarged radius-11.5 spiral galaxy with enriched outer-rim star wisps and H-II emission knots */
 function buildGalaxy(count: number) {
-  const params = { radius: 6.4, branches: 4, spin: 1.08, randomness: 0.34, power: 2.7 }
+  const params = { radius: 11.5, branches: 4, spin: 0.62, randomness: 0.36, power: 2.6 }
   const positions = new Float32Array(count * 3)
   const colors = new Float32Array(count * 3)
   const scales = new Float32Array(count)
@@ -330,37 +329,44 @@ function buildGalaxy(count: number) {
   const innerGold = new THREE.Color("#f6ad55")
   const midViolet = new THREE.Color("#a78bfa")
   const armCyan = new THREE.Color("#38bdf8")
+  const rimIce = new THREE.Color("#7dd3fc")
   const h2Rose = new THREE.Color("#f472b6")
   const tmp = new THREE.Color()
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3
-    const radius = Math.pow(Math.random(), 1.38) * params.radius
+    // Subtle outer-rim boost so skimming along r = 10.5..13.5 feels lush and volumetric
+    const isRimWisp = i % 7 === 0
+    const radius = isRimWisp
+      ? params.radius * (0.66 + Math.pow(Math.random(), 0.9) * 0.44)
+      : Math.pow(Math.random(), 1.32) * params.radius
     const branch = ((i % params.branches) / params.branches) * Math.PI * 2
     const spin = radius * params.spin
-    const rand = () => Math.pow(Math.random(), params.power) * (Math.random() < 0.5 ? 1 : -1) * params.randomness * (radius + 0.4)
+    const spread = params.randomness * (isRimWisp ? 1.25 : 1.0)
+    const rand = () => Math.pow(Math.random(), params.power) * (Math.random() < 0.5 ? 1 : -1) * spread * (radius + 0.6)
     const rx = rand()
     const rz = rand()
     positions[i3] = Math.cos(branch + spin) * radius + rx
-    positions[i3 + 1] = rand() * (0.42 + 0.18 * Math.exp(-radius * 0.7))
+    positions[i3 + 1] = rand() * (0.38 + 0.24 * Math.exp(-radius * 0.35))
     positions[i3 + 2] = Math.sin(branch + spin) * radius + rz
 
-    const t = radius / params.radius
+    const t = Math.min(1, radius / params.radius)
     const knotRoll = Math.random()
-    if (t < 0.18) {
-      tmp.copy(coreWarm).lerp(innerGold, t / 0.18)
-    } else if (t > 0.18 && t < 0.82 && knotRoll < 0.11) {
-      // H-II star-forming pink/magenta emission knots tucked along the spiral arms
+    if (t < 0.16) {
+      tmp.copy(coreWarm).lerp(innerGold, t / 0.16)
+    } else if (t > 0.18 && t < 0.94 && knotRoll < 0.12) {
       tmp.copy(h2Rose).lerp(coreWarm, Math.random() * 0.32)
     } else if (t < 0.48) {
-      tmp.copy(innerGold).lerp(midViolet, (t - 0.18) / 0.3)
+      tmp.copy(innerGold).lerp(midViolet, (t - 0.16) / 0.32)
+    } else if (t < 0.84) {
+      tmp.copy(midViolet).lerp(armCyan, (t - 0.48) / 0.36)
     } else {
-      tmp.copy(midViolet).lerp(armCyan, (t - 0.48) / 0.52)
+      tmp.copy(armCyan).lerp(rimIce, (t - 0.84) / 0.16)
     }
     colors[i3] = tmp.r
     colors[i3 + 1] = tmp.g
     colors[i3 + 2] = tmp.b
-    scales[i] = knotRoll < 0.06 ? 1.15 + Math.random() * 0.85 : 0.38 + Math.random() * 1.05
+    scales[i] = knotRoll < 0.06 ? 1.15 + Math.random() * 0.85 : 0.4 + Math.random() * 1.05
     seeds[i] = Math.random()
   }
 
@@ -372,7 +378,6 @@ function buildGalaxy(count: number) {
   return geo
 }
 
-// Harvard spectral palette: blue-white O/B, white A/F, pale gold G, warm amber K, soft coral M
 const STAR_SPECTRA = [
   new THREE.Color("#9ec5ff"),
   new THREE.Color("#cfe4ff"),
@@ -388,14 +393,13 @@ function buildStars(count: number) {
   const scales = new Float32Array(count)
   const seeds = new Float32Array(count)
 
-  // Orthonormal basis for the diagonal Milky Way plane so ~35% of stars concentrate in the galactic band
   const galN = new THREE.Vector3(0.42, 0.84, -0.34).normalize()
   const galU = new THREE.Vector3().crossVectors(galN, new THREE.Vector3(0, 1, 0)).normalize()
   const galV = new THREE.Vector3().crossVectors(galN, galU).normalize()
   const dir = new THREE.Vector3()
 
   for (let i = 0; i < count; i++) {
-    const r = 42 + Math.random() * 52
+    const r = 58 + Math.random() * 62
     const inBand = Math.random() < 0.38
     if (inBand) {
       const lon = Math.random() * Math.PI * 2
@@ -416,7 +420,6 @@ function buildStars(count: number) {
     positions[i * 3 + 1] = dir.y * r
     positions[i * 3 + 2] = dir.z * r
 
-    // Realistic distribution: mostly crisp blue-white & white, accented with warm gold/amber/coral giants
     const pick = Math.random()
     const sp =
       pick < 0.24 ? STAR_SPECTRA[0] : pick < 0.48 ? STAR_SPECTRA[1] : pick < 0.68 ? STAR_SPECTRA[2] : pick < 0.84 ? STAR_SPECTRA[3] : pick < 0.94 ? STAR_SPECTRA[4] : STAR_SPECTRA[5]
@@ -424,7 +427,6 @@ function buildStars(count: number) {
     colors[i * 3 + 1] = sp.g
     colors[i * 3 + 2] = sp.b
 
-    // Power-law magnitudes: many fine pinpoints, occasional bright jewel stars
     scales[i] = 0.42 + Math.pow(Math.random(), 2.4) * 1.75
     seeds[i] = Math.random()
   }
@@ -452,9 +454,8 @@ type DistantGalaxySpec = {
 
 const DISTANT_GALAXIES: DistantGalaxySpec[] = [
   {
-    // Andromeda-style tilted grand spiral perched in open upper-mid-right sky (clear of left headings)
-    pos: [14, 13, -58],
-    scale: 19,
+    pos: [24, 19, -76],
+    scale: 24,
     roll: 0.34,
     core: "#fff1d0",
     arm: "#60a5fa",
@@ -466,9 +467,8 @@ const DISTANT_GALAXIES: DistantGalaxySpec[] = [
     alpha: 0.82,
   },
   {
-    // Sombrero-style edge-on golden galaxy with a dark absorption lane in far upper-center-right space
-    pos: [-4, 17, -66],
-    scale: 17,
+    pos: [-8, 25, -86],
+    scale: 22,
     roll: -0.22,
     core: "#ffe7b3",
     arm: "#f59e0b",
@@ -480,9 +480,8 @@ const DISTANT_GALAXIES: DistantGalaxySpec[] = [
     alpha: 0.76,
   },
   {
-    // Distant teal-violet whirlpool nestled deep in lower-left space below the headings
-    pos: [-24, -14, -46],
-    scale: 16,
+    pos: [-36, -18, -68],
+    scale: 20,
     roll: -0.48,
     core: "#f3e8ff",
     arm: "#2dd4bf",
@@ -495,48 +494,34 @@ const DISTANT_GALAXIES: DistantGalaxySpec[] = [
   },
 ]
 
-// Camera path keyed to page scroll: hero → about → skills (top-down) → projects → contact (dive to the core)
-// Each look target sits beside the core so the galaxy stays off to one side of the content
-const PATH = [
-  new THREE.Vector3(0.5, 2.6, 10.5),
-  new THREE.Vector3(7.5, 3.2, 7.5),
-  new THREE.Vector3(2.5, 12, 4.5),
-  new THREE.Vector3(-9, 1.6, 7),
-  new THREE.Vector3(-4.5, 4.5, 10),
-  new THREE.Vector3(0.6, 2.2, 7.5),
-]
-const LOOK = [
-  new THREE.Vector3(5.2, -1.9, 0),
-  new THREE.Vector3(1.5, 0.4, -5.5),
-  new THREE.Vector3(-4.5, 0, -1.5),
-  new THREE.Vector3(1.5, 1.2, -6),
-  new THREE.Vector3(2.5, 1.5, -3),
-  new THREE.Vector3(0, -0.2, 0),
-]
-
 export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit }: Options): Galaxy | null {
   const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75)
   let renderer: THREE.WebGLRenderer
   try {
-    // Smooth the astronaut's edges on low-density screens, where it is cheap
     renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 1.5, alpha: true, powerPreference: "high-performance" })
   } catch {
     return null
   }
   renderer.setPixelRatio(dpr)
   renderer.setClearColor(0x000000, 0)
-  // Filmic response and soft shadows for the lit props; the shader-drawn galaxy is unaffected
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.shadowMap.enabled = !mobile
+  // Two-pass rendering: Pass 1 clears color+depth for worldScene; Pass 2 clears depth only for astroScene
+  renderer.autoClear = false
 
-  const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 260)
-  // The props ride on the camera, so it has to be in the scene graph
-  scene.add(camera)
-  const path = new THREE.CatmullRomCurve3(PATH, false, "centripetal")
-  const lookPath = new THREE.CatmullRomCurve3(LOOK, false, "centripetal")
+  const env = spaceEnvironment(renderer)
+  const worldScene = new THREE.Scene()
+  worldScene.environment = env
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 320)
+  // The bidirectional dust tunnel rides on the camera inside worldScene
+  worldScene.add(camera)
 
-  // Deep-cosmos procedural Milky Way & colorful ionized gas sky dome (1 draw call, zero seams)
+  const anchors = createSectionAnchors()
+  const curves = createFlightCurves()
+  const coarsePointer = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
+  const composer = createCameraComposer(curves, { mobile, reduce, coarsePointer })
+
+  // Deep-cosmos procedural Milky Way sky dome (1 draw call, zero seams)
   const skyDomeMat = new THREE.ShaderMaterial({
     vertexShader: skyDomeVertex,
     fragmentShader: skyDomeFragment,
@@ -551,14 +536,14 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: { uTime: { value: 0 }, uDim: { value: 1 }, uBloom: { value: 0 } },
   })
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(145, 32, 24), skyDomeMat)
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(185, 32, 24), skyDomeMat)
   skyDome.renderOrder = -10
-  scene.add(skyDome)
+  worldScene.add(skyDome)
 
-  // Distant procedural galaxies far, far away floating in deep 3D parallax
+  // Distant procedural galaxies floating in deep 3D parallax beyond the outer rim
   const distantGalaxies: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; alpha: number }[] = []
   const distantGeo = new THREE.PlaneGeometry(1, 1)
-  const pathCenter = new THREE.Vector3(0, 3, 8)
+  const pathCenter = new THREE.Vector3(0, 4, 4)
   for (const spec of mobile ? DISTANT_GALAXIES.slice(0, 2) : DISTANT_GALAXIES) {
     const mat = new THREE.ShaderMaterial({
       vertexShader: distantGalaxyVertex,
@@ -590,7 +575,7 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     mesh.lookAt(pathCenter)
     mesh.rotateZ(spec.roll)
     mesh.renderOrder = -5
-    scene.add(mesh)
+    worldScene.add(mesh)
     distantGalaxies.push({ mesh, mat, alpha: spec.alpha })
   }
 
@@ -601,11 +586,17 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, uSize: { value: 26 * dpr }, uWarp: { value: 0 }, uDim: { value: 1 } },
+    uniforms: {
+      uTime: { value: 0 },
+      uSize: { value: 36 * dpr },
+      uMaxSize: { value: 34 * dpr },
+      uWarp: { value: 0 },
+      uDim: { value: 1 },
+    },
   })
   const galaxy = new THREE.Points(buildGalaxy(mobile ? 30000 : 76000), galaxyMat)
   galaxy.rotation.z = 0.12
-  scene.add(galaxy)
+  worldScene.add(galaxy)
 
   const starsMat = new THREE.ShaderMaterial({
     vertexShader: starsVertex,
@@ -613,10 +604,10 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, uSize: { value: 1.85 * dpr }, uDim: { value: 1 } },
+    uniforms: { uTime: { value: 0 }, uSize: { value: 1.9 * dpr }, uDim: { value: 1 } },
   })
   const stars = new THREE.Points(buildStars(mobile ? 2600 : 6200), starsMat)
-  scene.add(stars)
+  worldScene.add(stars)
 
   // Warm champagne galactic bulge glow + rose-violet inner halo
   const coreMat = new THREE.SpriteMaterial({
@@ -627,19 +618,19 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     toneMapped: false,
   })
   const core = new THREE.Sprite(coreMat)
-  core.scale.set(3.8, 3.8, 1)
-  scene.add(core)
+  core.scale.set(6.2, 6.2, 1)
+  worldScene.add(core)
 
-  // Richer multi-hue nebula puffs woven around the spiral disc
+  // Multi-hue nebula puffs woven through the enlarged spiral disc and outer rim
   const nebulae: THREE.Sprite[] = []
   const tints: [string, string][] = [
-    ["rgba(167,139,250,0.58)", "rgba(88,28,135,0.24)"],
-    ["rgba(34,211,238,0.52)", "rgba(14,116,144,0.22)"],
-    ["rgba(244,114,182,0.50)", "rgba(157,23,77,0.20)"],
-    ["rgba(251,191,36,0.38)", "rgba(146,64,14,0.16)"],
-    ["rgba(59,130,246,0.48)", "rgba(30,58,138,0.20)"],
+    ["rgba(167,139,250,0.56)", "rgba(88,28,135,0.22)"],
+    ["rgba(34,211,238,0.50)", "rgba(14,116,144,0.20)"],
+    ["rgba(244,114,182,0.48)", "rgba(157,23,77,0.18)"],
+    ["rgba(251,191,36,0.36)", "rgba(146,64,14,0.14)"],
+    ["rgba(59,130,246,0.46)", "rgba(30,58,138,0.18)"],
   ]
-  const discClouds = mobile ? 6 : 11
+  const discClouds = mobile ? 7 : 13
   for (let i = 0; i < discClouds; i++) {
     const [a, b] = tints[i % tints.length]
     const s = new THREE.Sprite(
@@ -648,29 +639,29 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.54,
         toneMapped: false,
         rotation: Math.random() * Math.PI,
       }),
     )
     const ang = (i / discClouds) * Math.PI * 2 + Math.random() * 0.6
-    const rad = 1.9 + Math.random() * 4.8
-    s.position.set(Math.cos(ang) * rad, (Math.random() - 0.5) * 1.15, Math.sin(ang) * rad)
-    const sc = 4.2 + Math.random() * 5.2
+    const rad = 3.2 + Math.random() * 7.8
+    s.position.set(Math.cos(ang) * rad, (Math.random() - 0.5) * 1.6, Math.sin(ang) * rad)
+    const sc = 6.2 + Math.random() * 7.4
     s.scale.set(sc, sc, 1)
     nebulae.push(s)
-    scene.add(s)
+    worldScene.add(s)
   }
 
-  // Cyber layer: a faint polar targeting grid and a radar pulse ring under the disc
-  const grid = new THREE.PolarGridHelper(9, 12, 8, 96, 0x22d3ee, 0x22d3ee)
+  // Cyber layer: faint polar targeting grid and radar pulse ring under the enlarged disc
+  const grid = new THREE.PolarGridHelper(16, 12, 8, 96, 0x22d3ee, 0x22d3ee)
   const gridMat = grid.material as THREE.LineBasicMaterial
   gridMat.transparent = true
-  gridMat.opacity = 0.065
+  gridMat.opacity = 0.06
   gridMat.depthWrite = false
   gridMat.toneMapped = false
-  grid.position.y = -0.9
-  scene.add(grid)
+  grid.position.y = -1.35
+  worldScene.add(grid)
 
   const pulseMat = new THREE.MeshBasicMaterial({
     color: 0x67e8f9,
@@ -683,16 +674,16 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
   })
   const pulse = new THREE.Mesh(new THREE.RingGeometry(0.98, 1, 128), pulseMat)
   pulse.rotation.x = -Math.PI / 2
-  pulse.position.y = -0.88
-  scene.add(pulse)
+  pulse.position.y = -1.32
+  worldScene.add(pulse)
 
-  // The dust rides with the camera, so it is always around the viewer, whichever way the path turns
+  // Bidirectional near-field dust & star-stream tunnel riding with the camera
   const specks = mobile ? 700 : 1600
   const dustAt = new Float32Array(specks * 6)
   const dustEnd = new Float32Array(specks * 2)
   for (let i = 0; i < specks; i++) {
-    const x = (Math.random() - 0.5) * 30
-    const y = (Math.random() - 0.5) * 18
+    const x = (Math.random() - 0.5) * 34
+    const y = (Math.random() - 0.5) * 20
     const z = -Math.random() * DEPTH
     dustAt.set([x, y, z, x, y, z], i * 6)
     dustEnd.set([0, 1], i * 2)
@@ -710,65 +701,84 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
   })
   const dust = new THREE.LineSegments(dustGeo, dustMat)
   dust.frustumCulled = false
-  // A still page (reduced motion) doesn't travel
   dust.visible = !reduce
   camera.add(dust)
-  let flown = 0
-  let flying = 0
-  let rushed = 0
 
-  // A static (reduced-motion) page redraws when the suit lands
-  const props = createProps(renderer, scene, camera, { mobile, reduce, invalidate: () => reduce && started && render(performance.now()), onSuit })
+  // World-space asteroid/ice corridor, volumetric nebulae, jewel stars, and left-flank Orbital Relay
+  const corridor = createCorridor(renderer, curves.flightCurve, { mobile, reduce, dpr, lookCurve: curves.lookCurve })
+  worldScene.add(corridor.root)
 
-  // State + anime.js v4 arrival/warp choreography
-  const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
+  // Pass 2: isolated cockpit scene for the interactive EVA astronaut
+  const props = createProps(renderer, env, {
+    mobile,
+    reduce,
+    invalidate: () => reduce && started && render(performance.now()),
+    onSuit,
+  })
+
+  const stopScrollFallback = scrollKinematics.startWindowFallback()
+
+  const pointer = { tx: 0, ty: 0 }
   const motionState = { arrive: reduce ? 1 : 0, warp: 0, bloom: 0 }
   let arriveAnim: ReturnType<typeof animate> | null = null
   let warpAnim: ReturnType<typeof animate> | null = null
   let bloomAnim: ReturnType<typeof animate> | null = null
-  let progress = 0
+  let flown = 0
+  let streakSmooth = 0.02
+  let lastTeleport = scrollKinematics.sample(0).teleportCount
+  let remeasureTimer = 1.5
   let time = 0
   let last = performance.now()
   let raf = 0
-  const camPos = new THREE.Vector3()
-  const camLook = new THREE.Vector3()
-  const away = new THREE.Vector3(-6, 16, 46)
-  // From deep space the galaxy hangs in the upper corner, clear of the intro's star
-  const awayLook = new THREE.Vector3(-11, -6, 0)
 
   const resize = () => {
-    const w = window.innerWidth
-    const h = window.innerHeight
+    const w = Math.max(1, window.innerWidth)
+    const h = Math.max(1, window.innerHeight)
     renderer.setSize(w, h, false)
     canvas.style.width = `${w}px`
     canvas.style.height = `${h}px`
     camera.aspect = w / h
-    // Keep the disc framed on tall phone screens
-    camera.fov = w < h ? 72 : 55
+    camera.fov = w < h ? 70 : 55
     camera.updateProjectionMatrix()
-  }
-
-  const scrollProgress = () => {
-    const max = document.documentElement.scrollHeight - window.innerHeight
-    return max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0
+    anchors.measure()
   }
 
   const render = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000)
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
     last = now
     const warp = motionState.warp
 
     if (!reduce) {
       time += dt * (1 + warp * 7)
-      // The camera keeps up with the (already smoothed) scroll, so the sky moves with the page
-      progress += (scrollProgress() - progress) * Math.min(1, dt * 10)
-      pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 3)
-      pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 3)
+      remeasureTimer -= dt
+      if (remeasureTimer <= 0) {
+        anchors.measure()
+        remeasureTimer = 1.5
+      }
     }
 
-    const h = window.innerHeight
+    const kin = scrollKinematics.sample(reduce ? 0 : dt)
+    const teleported = kin.teleportCount !== lastTeleport
+    if (teleported) lastTeleport = kin.teleportCount
+
+    const targetU = mapScrollToFlightU(window.scrollY, anchors.read())
+    const h = Math.max(1, window.innerHeight)
     const dim = 1 - Math.min(1, Math.max(0, (window.scrollY - h * 0.3) / (h * 0.7))) * 0.44
     const e = motionState.arrive
+
+    const camState = composer.update(camera, {
+      dt: reduce ? 0 : dt,
+      time,
+      targetU,
+      arrive: e,
+      warp,
+      speed: kin.speed,
+      direction: kin.direction,
+      pointerX: pointer.tx,
+      pointerY: pointer.ty,
+      aspect: camera.aspect,
+      teleported,
+    })
 
     skyDomeMat.uniforms.uTime.value = time
     skyDomeMat.uniforms.uDim.value = dim * e
@@ -788,41 +798,49 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     starsMat.uniforms.uDim.value = 0.72 + 0.28 * dim
     coreMat.opacity = dim * (1 + motionState.bloom * 0.2)
 
-    path.getPointAt(progress, camPos)
-    lookPath.getPointAt(progress, camLook)
-    camPos.lerpVectors(away, camPos, e)
-    camLook.lerpVectors(awayLook, camLook, e)
-    camPos.x += pointer.x * 0.55
-    camPos.y += pointer.y * 0.35
-    camera.position.copy(camPos)
-    camera.lookAt(camLook)
-    camera.fov += ((window.innerWidth < window.innerHeight ? 72 : 55) + warp * 18 - camera.fov) * 0.1
-    camera.updateProjectionMatrix()
-
     for (let i = 0; i < nebulae.length; i++) {
-      nebulae[i].material.rotation += dt * 0.02 * (i % 2 ? 1 : -1)
-      nebulae[i].material.opacity = 0.58 * dim
+      nebulae[i].material.rotation += (reduce ? 0 : dt) * 0.018 * (i % 2 ? 1 : -1)
+      nebulae[i].material.opacity = 0.54 * dim
     }
     const cycle = (time * 0.18) % 1
-    pulse.scale.setScalar(0.5 + cycle * 8.5)
-    pulseMat.opacity = (1 - cycle) * 0.2 * dim
-    gridMat.opacity = 0.065 * dim
+    pulse.scale.setScalar(0.8 + cycle * 15)
+    pulseMat.opacity = (1 - cycle) * 0.18 * dim
+    gridMat.opacity = 0.06 * dim
     stars.rotation.y = time * 0.004
 
-    // Distance scrolled drives gentle near-field flight; clamp instant jump spikes so hash jumps never smear dust over text
-    const scrolled = progress * Math.max(0, document.documentElement.scrollHeight - h)
-    rushed += warp * dt * 60
-    const next = scrolled * FLIGHT + rushed
-    const delta = Math.min(Math.abs(next - flown), 1.4)
-    flying += (delta / Math.max(dt, 1e-3) - flying) * Math.min(1, dt * 6)
-    flown = next
-    dustMat.uniforms.uTravel.value = flown
-    dustMat.uniforms.uStreak.value = 0.02 + Math.min(5.5, flying * 0.045 + warp * 5)
-    dustMat.uniforms.uOpacity.value = (0.22 + 0.58 * Math.min(1, scrolled / (h * 0.6))) * e
+    // Bidirectional star-dust optical flow synchronized with scroll velocity + warp
+    if (!reduce) {
+      if (teleported) {
+        streakSmooth = 0.02
+      } else {
+        const deltaTravel = THREE.MathUtils.clamp(kin.velocityPxPerSec * FLIGHT_VEL * dt, -1.6, 1.6) + warp * dt * 58
+        flown += deltaTravel
+        const flowSign = warp > 0.12 ? 1 : camState.direction < -0.15 ? -1 : 1
+        const targetStreak = (0.02 + Math.min(5.4, camState.speed * 2.15 + warp * 5.0)) * flowSign
+        streakSmooth += (targetStreak - streakSmooth) * Math.min(1, dt * 8)
+      }
+      dustMat.uniforms.uTravel.value = flown
+      dustMat.uniforms.uStreak.value = streakSmooth
+      dustMat.uniforms.uOpacity.value = (0.24 + 0.56 * Math.min(1, window.scrollY / (h * 0.55) + camState.speed * 0.35)) * e
+    }
 
-    props.update(reduce ? 0 : dt, e)
+    corridor.update(time, reduce ? 0 : dt, dim, e, camState.u)
+    props.update(reduce ? 0 : dt, e, {
+      roll: camState.roll,
+      speed: camState.speed,
+      direction: camState.direction,
+      fov: camera.fov,
+      aspect: camera.aspect,
+      near: camera.near,
+      far: camera.far,
+      teleported,
+    })
 
-    renderer.render(scene, camera)
+    // Two-pass render: Pass 1 world space -> depth clear -> Pass 2 foreground EVA astronaut
+    renderer.clear(true, true, false)
+    renderer.render(worldScene, camera)
+    renderer.clearDepth()
+    renderer.render(props.scene, props.camera)
   }
 
   let paused = false
@@ -836,7 +854,7 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     pointer.tx = (e.clientX / window.innerWidth - 0.5) * 2
     pointer.ty = -(e.clientY / window.innerHeight - 0.5) * 2
   }
-  // Nothing renders until every shader has compiled (off the main thread)
+
   let started = false
   let live = true
   const onVisibility = () => {
@@ -850,15 +868,20 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     resize()
     if (reduce && started) render(performance.now())
   }
-  const onScroll = () => reduce && started && ((progress = scrollProgress()), render(performance.now()))
+  const onScroll = () => reduce && started && render(performance.now())
 
   resize()
   window.addEventListener("resize", onResize)
   window.addEventListener("scroll", onScroll, { passive: true })
   window.addEventListener("pointermove", onPointer, { passive: true })
   document.addEventListener("visibilitychange", onVisibility)
-  // Direct3D's shader compiler is slow: compile everything in the background, then start drawing
-  const ready = Promise.all([renderer.compileAsync(scene, camera).catch(() => {}), props.ready]).then(() => {
+
+  // Warm both Pass 1 & Pass 2 shaders off the main thread and finish nebula baking before starting
+  const ready = Promise.all([
+    renderer.compileAsync(worldScene, camera).catch(() => {}),
+    renderer.compileAsync(props.scene, props.camera).catch(() => {}),
+    corridor.ready,
+  ]).then(() => {
     if (!live) return
     started = true
     if (reduce) render(performance.now())
@@ -880,7 +903,6 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
         motionState.bloom = 0
         return
       }
-      // Fly in smoothly from deep space with an outExpo arrival and a brief cosmic bloom
       arriveAnim = animate(motionState, { arrive: 1, duration: 2400, ease: "outExpo" })
       warpAnim?.cancel()
       motionState.warp = 1
@@ -913,12 +935,18 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       arriveAnim?.cancel()
       warpAnim?.cancel()
       bloomAnim?.cancel()
+      stopScrollFallback()
+      anchors.dispose()
+      corridor.dispose()
       props.dispose()
+      worldScene.environment = null
+      env.dispose()
       window.removeEventListener("resize", onResize)
       window.removeEventListener("scroll", onScroll)
       window.removeEventListener("pointermove", onPointer)
       document.removeEventListener("visibilitychange", onVisibility)
-      scene.traverse((o) => {
+      worldScene.traverse((o) => {
+        if (o.userData.sharedSuit) return
         const m = o as THREE.Mesh
         if (m.geometry && m.geometry !== distantGeo) m.geometry.dispose()
         const mat = m.material as THREE.Material | THREE.Material[] | undefined

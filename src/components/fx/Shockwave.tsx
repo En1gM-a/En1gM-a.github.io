@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
 import { useReducedMotion } from "motion/react"
+import { soundEngine } from "../../audio/engine"
 
 type Wave = { x: number; y: number; at: number; sparks: { angle: number; reach: number; size: number }[] }
 
@@ -67,6 +68,7 @@ export function Shockwave() {
         at: performance.now(),
         sparks: Array.from({ length: 14 }, () => ({ angle: Math.random() * Math.PI * 2, reach: 40 + Math.random() * 100, size: 2 + Math.random() * 1.5 })),
       })
+      soundEngine.playShockwave(e.clientX / Math.max(1, window.innerWidth))
       if (!raf) raf = requestAnimationFrame(draw)
     }
 

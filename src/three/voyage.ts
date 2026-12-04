@@ -127,12 +127,14 @@ export function createVoyage(
     mobile,
     tall,
     onReady,
+    onDragVelocity,
   }: {
     palettes: Palette[]
     read: () => VoyageState
     mobile: boolean
     tall: boolean
     onReady?: () => void
+    onDragVelocity?: (vel: number) => void
   },
 ): Voyage | null {
   let renderer: THREE.WebGLRenderer
@@ -496,6 +498,8 @@ export function createVoyage(
     camera.updateProjectionMatrix()
   }
 
+  let lastDragVel = 0
+
   const render = (now: number) => {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
     last = now
@@ -516,6 +520,14 @@ export function createVoyage(
     drag.pitch += (drag.tpitch - drag.pitch) * Math.min(1, dt * 7)
 
     const insp = inspectState.amount
+    if (onDragVelocity) {
+      const vel = insp > 0.05 ? Math.min(1, Math.hypot(drag.tyaw - drag.yaw, drag.tpitch - drag.pitch) * 1.4) : 0
+      const cleanVel = vel < 0.01 ? 0 : vel
+      if (Math.abs(cleanVel - lastDragVel) > 0.015 || (cleanVel === 0 && lastDragVel !== 0)) {
+        lastDragVel = cleanVel
+        onDragVelocity(cleanVel)
+      }
+    }
     const focusIdx = Math.max(0, Math.min(n - 1, Math.round(p)))
     const focusPlanet = planets[focusIdx]
     if (insp > 0.001 && focusPlanet) {

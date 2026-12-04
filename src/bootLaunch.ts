@@ -9,9 +9,13 @@ import { animate, createTimeline } from "animejs"
  * Zero WebGL context so Three.js galaxy & voyage shader compiles run uncontended.
  */
 
+export type BootPreviewMode = "idle" | "audio" | "silent"
+
 export type BootLaunch = {
   /** Update target load progress (0..1) */
   setProgress: (p: number) => void
+  /** Hover/focus feedback while poised in Armed Standby ("audio" warms trench glow; "silent" calms to cryo vapor) */
+  setPreviewMode: (mode: BootPreviewMode) => void
   /** Trigger hold-down release + roaring rocket liftoff; resolves once the rocket clears the frame */
   liftoff: () => Promise<void>
   dispose: () => void
@@ -125,11 +129,12 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
 
   // Animated choreography state driven by anime.js v4
   const state = {
-    progress: reduce ? 0.85 : 0,
-    armRetract: reduce ? 0.85 : 0,
+    progress: reduce ? 1 : 0,
+    armRetract: reduce ? 1 : 0,
     clampOpen: 0,
     rocketY: 0,
-    thrust: reduce ? 0.45 : 0,
+    thrust: 0,
+    anticipation: 0,
     flash: 0,
     shake: 0,
   }
@@ -140,7 +145,7 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
   }
 
   let targetProgress = state.progress
-  let ignitionFired = false
+  let previewMode: BootPreviewMode = "idle"
   let liftedOff = false
   let stopped = false
   let raf = 0
@@ -621,13 +626,36 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
 
   /** Multi-tiered pixel-art rocket exhaust plume (hard stepped flame ramps + additive engine glow) */
   const drawPlume = (ox: number, oy: number) => {
-    if (state.thrust <= 0.04) return
     const cx = ROCKET_X + ox
     const nozzleY = Math.round(PAD_Y + state.rocketY + oy)
+    const floorY = PAD_Y + 9 + oy
+
+    // Subtle pre-ignition trench glow & acoustic pulse when hovering "Launch with Audio" in Armed Standby
+    if (!liftedOff && state.anticipation > 0.04) {
+      const pulse = 0.72 + 0.28 * Math.sin(time * 5.2)
+      const a = state.anticipation * pulse
+      lightGlow(cx, nozzleY + 4, 15 + a * 12, PAL.flameOrg, 0.24 * a)
+      lightGlow(cx, nozzleY + 2, 9 + a * 6, PAL.flameYel, 0.2 * a)
+      if (previewMode === "audio") {
+        // Gentle expanding cyan-violet acoustic wave ring echoing silently around the pad
+        const wave = (time * 0.9) % 1
+        const ringR = 14 + wave * 34
+        const fade = (1 - wave) * (1 - wave) * state.anticipation
+        for (let k = 0; k < 28; k++) {
+          const ang = (k / 28) * Math.PI * 2
+          const px = cx + Math.cos(ang) * ringR
+          const py = nozzleY - 22 + Math.sin(ang) * ringR * 0.55
+          if (py < PAD_Y + 2) addLight(px, py, k % 2 === 0 ? PAL.cyanMid : PAL.violetMid, 0.42 * fade)
+        }
+      }
+    } else if (!liftedOff && previewMode === "silent" && state.progress > 0.9) {
+      lightGlow(cx, nozzleY + 3, 18, PAL.cyanMid, 0.14)
+    }
+
+    if (state.thrust <= 0.04) return
     const power = state.thrust
     const flicker = reduce ? 0 : Math.sin(time * 42) * 3.5 + Math.cos(time * 67) * 2
     const maxLen = Math.round((16 + power * 42 + flicker) * (liftedOff ? 1.45 : 1))
-    const floorY = PAD_Y + 9 + oy
 
     for (let dy = 0; dy < maxLen; dy++) {
       const y = nozzleY + dy
@@ -666,10 +694,10 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
   const spawnParticles = (dt: number) => {
     const rocketBaseY = PAD_Y - 4 + state.rocketY
 
-    // 1. Cryo LOX vapor venting from rocket/umbilical (active 0% -> 88% before liftoff)
-    if (!liftedOff && state.progress < 0.92) {
+    // 1. Cryo LOX vapor venting continuously before liftoff (keeps Armed Standby vividly alive)
+    if (!liftedOff) {
       vaporTimer += dt
-      const rate = 0.095
+      const rate = previewMode === "silent" ? 0.075 : 0.095
       while (vaporTimer >= rate) {
         vaporTimer -= rate
         const ventX = ROCKET_X + 9
@@ -684,6 +712,26 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
           life: 0,
           maxLife: 0.7 + rng() * 0.65,
           heat: 0,
+        })
+      }
+    }
+
+    // 1b. Occasional warm pre-ignition spark wisps when hovering "Launch with Audio"
+    if (!liftedOff && state.anticipation > 0.45) {
+      sparkTimer += dt * state.anticipation * 0.95
+      while (sparkTimer >= 0.085) {
+        sparkTimer -= 0.085
+        const side = rng() < 0.5 ? -1 : 1
+        particles.push({
+          kind: "spark",
+          x: ROCKET_X + (rng() - 0.5) * 8,
+          y: PAD_Y + 4,
+          vx: side * (12 + rng() * 24),
+          vy: -14 - rng() * 24,
+          r: 1,
+          life: 0,
+          maxLife: 0.25 + rng() * 0.28,
+          heat: 1,
         })
       }
     }
@@ -779,22 +827,18 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
     light.fill(0)
 
     if (!reduce) {
-      // Smoothly converge progress & drive gantry arm retraction + ignition stage
+      // Smoothly converge progress & drive gantry arm retraction; main-engine ignition waits for the Launch click
       state.progress += (targetProgress - state.progress) * Math.min(1, dt * 7)
       const targetArm = Math.min(1, Math.max(0, (state.progress - 0.32) / 0.38))
       state.armRetract += (targetArm - state.armRetract) * Math.min(1, dt * 6)
 
       if (!liftedOff) {
-        if (state.progress > 0.68 && !ignitionFired) {
-          ignitionFired = true
-          // pixelfx 1-2 frame hero ignition flash + pad thump!
-          state.flash = 0.85
-          state.shake = 1.6
-          track(animate(state, { flash: 0, duration: 150, ease: "outExpo" }))
-          track(animate(state, { shake: 0, duration: 240, ease: "outQuad" }))
-        }
-        const targetThrust = state.progress > 0.66 ? Math.min(0.88, ((state.progress - 0.66) / 0.34) * 0.88) : 0
-        state.thrust += (targetThrust - state.thrust) * Math.min(1, dt * 8)
+        const targetAnticipation =
+          state.progress < 0.92 ? 0 : previewMode === "audio" ? 1 : previewMode === "silent" ? 0 : 0.16
+        state.anticipation += (targetAnticipation - state.anticipation) * Math.min(1, dt * 7)
+        // Subtle tactile micro-shimmer only while hovering Launch with Audio
+        const hoverShake = previewMode === "audio" && state.progress >= 0.92 ? 0.32 : 0
+        state.shake += (hoverShake - state.shake) * Math.min(1, dt * 8)
       }
       spawnParticles(dt)
       stepParticles(dt)
@@ -887,6 +931,9 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
     setProgress: (p) => {
       targetProgress = Math.max(0, Math.min(1, p))
     },
+    setPreviewMode: (mode) => {
+      previewMode = mode
+    },
     liftoff: () => {
       if (liftedOff) return Promise.resolve()
       liftedOff = true
@@ -910,11 +957,11 @@ export function mountBootLaunch(canvas: HTMLCanvasElement, { reduce }: { reduce:
 
       return new Promise<void>((resolve) => {
         const tl = track(createTimeline({ onComplete: () => resolve() }))
-        // Hold-down thrust surge + hero ignition flash -> clamp release -> accelerating inExpo climb past tower
-        tl.add(state, { armRetract: 1, duration: 110, ease: "outQuad" }, 0)
-          .add(state, { flash: [1, 0], duration: 160, ease: "outExpo" }, 0)
-          .add(state, { shake: [2.8, 0], duration: 380, ease: "outQuad" }, 0)
-          .add(state, { thrust: 1.5, duration: 150, ease: "outQuad" }, 0)
+        // Cold-start hero ignition flash + pad shockwave + plume surge -> clamp release -> accelerating climb past tower
+        tl.add(state, { armRetract: 1, duration: 100, ease: "outQuad" }, 0)
+          .add(state, { flash: [1, 0], duration: 180, ease: "outExpo" }, 0)
+          .add(state, { shake: [2.8, 0], duration: 400, ease: "outQuad" }, 0)
+          .add(state, { thrust: [0.55, 1.5], duration: 160, ease: "outQuad" }, 0)
           .add(state, { clampOpen: 1, duration: 150, ease: "outBack(1.8)" }, 70)
           .add(state, { rocketY: -158, duration: 720, ease: "inExpo" }, 90)
       })

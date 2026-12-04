@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent }
 import { motion, useAnimationFrame, useReducedMotion } from "motion/react"
 import { animate, createScope, stagger } from "animejs"
 import { SectionHeading, reveal } from "./SectionHeading"
+import { DepthLayer } from "./fx/DepthLayer"
 import { skillGroups } from "../data/content"
+import { soundEngine } from "../audio/engine"
 import type { CorePlanet } from "../three/corePlanet"
 
 // Orbit radius (fraction of half the stage width) and angular speed per group
@@ -183,7 +185,7 @@ function OrbitSystem({ active }: { active: number | null }) {
           ref={(el) => {
             nodes.current[i] = el
           }}
-          className={`chip absolute top-1/2 left-1/2 bg-void/85 transition-[border-color] duration-300 will-change-transform ${compact ? "px-2 py-1.5 text-[10px]" : ""}`}
+          className={`chip absolute top-1/2 left-1/2 bg-void/68 backdrop-blur-md transition-[border-color] duration-300 will-change-transform ${compact ? "px-2 py-1.5 text-[10px]" : ""}`}
           style={{ borderColor: active === gi ? TINTS[gi] : undefined, color: active === gi ? "#eef1f8" : undefined }}
         >
           {item}
@@ -223,9 +225,10 @@ export function Skills() {
   const [touch] = useState(() => typeof window !== "undefined" && window.matchMedia("(hover: none)").matches)
   const all = skillGroups.flatMap((g) => g.items)
 
-  // anime.js v4 crisp skill-chip pulse when highlighting a skill orbit
+  // anime.js v4 crisp skill-chip pulse + consonant orbital harmonic when highlighting a skill orbit
   useEffect(() => {
     if (active === null || !cardsRef.current) return
+    soundEngine.playOrbitTone(active)
     const scope = createScope({
       root: cardsRef,
       mediaQueries: { reduce: "(prefers-reduced-motion: reduce)" },
@@ -247,44 +250,47 @@ export function Skills() {
     <section id="skills" className="relative scroll-mt-16 py-20 sm:py-28">
       <div className="gutter">
         <SectionHeading title="Skills" note={`${all.length} tools I've shipped with, across ${skillGroups.length} areas: frontend, backend and data, mobile and desktop, and automation.`} />
-        <motion.div {...reveal}>
-          <OrbitSystem active={active} />
-          <p className="label mt-2 text-center">{touch ? "Tap a group below to light up its orbit" : "Move across the system to steer the orbits"}</p>
-        </motion.div>
+        <DepthLayer offset={18} scaleRange={[0.95, 1, 0.98]}>
+          <motion.div {...reveal}>
+            <OrbitSystem active={active} />
+            <p className="label mt-2 text-center">{touch ? "Tap a group below to light up its orbit" : "Move across the system to steer the orbits"}</p>
+          </motion.div>
+        </DepthLayer>
 
         <div ref={cardsRef} className="mt-12 grid gap-4 sm:grid-cols-2 sm:gap-5">
           {skillGroups.map((g, i) => (
-            <motion.article
-              key={g.id}
-              data-group={i}
-              tabIndex={0}
-              {...reveal}
-              transition={{ ...reveal.transition, delay: 0.06 * i }}
-              onPointerEnter={() => setActive(i)}
-              onPointerLeave={() => setActive(null)}
-              onFocus={() => setActive(i)}
-              onBlur={() => setActive(null)}
-              onClick={() => touch && setActive((cur) => (cur === i ? null : i))}
-              className="panel group rounded-2xl p-6 transition-[border-color,transform] hover:-translate-y-0.5 hover:border-white/25 sm:p-7"
-              style={{ borderColor: active === i ? `${TINTS[i]}66` : undefined }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="label" style={{ color: TINTS[i] }}>
-                  {g.id}
-                </span>
-                <span className="label flex items-center gap-2">
-                  <span className="size-1.5 rounded-full" style={{ background: TINTS[i] }} /> Orbit {i + 1}
-                </span>
-              </div>
-              <h3 className="mt-4 text-2xl font-bold tracking-tight sm:text-[28px]">{g.title}</h3>
-              <ul className="mt-5 flex flex-wrap gap-2" aria-label={`${g.title} skills`}>
-                {g.items.map((s) => (
-                  <li key={s} className="chip transition-colors group-hover:border-white/20">
-                    {s}
-                  </li>
-                ))}
-              </ul>
-            </motion.article>
+            <DepthLayer key={g.id} offset={i % 2 === 0 ? 10 : 20} className="flex">
+              <motion.article
+                data-group={i}
+                tabIndex={0}
+                {...reveal}
+                transition={{ ...reveal.transition, delay: 0.06 * i }}
+                onPointerEnter={() => setActive(i)}
+                onPointerLeave={() => setActive(null)}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(null)}
+                onClick={() => touch && setActive((cur) => (cur === i ? null : i))}
+                className="panel panel-interactive group relative flex-1 rounded-2xl p-6 hover:-translate-y-0.5 sm:p-7"
+                style={{ borderColor: active === i ? `${TINTS[i]}88` : undefined }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="label" style={{ color: TINTS[i] }}>
+                    {g.id}
+                  </span>
+                  <span className="label flex items-center gap-2">
+                    <span className="size-1.5 rounded-full" style={{ background: TINTS[i] }} /> Orbit {i + 1}
+                  </span>
+                </div>
+                <h3 className="mt-4 text-2xl font-bold tracking-tight sm:text-[28px]">{g.title}</h3>
+                <ul className="mt-5 flex flex-wrap gap-2" aria-label={`${g.title} skills`}>
+                  {g.items.map((s) => (
+                    <li key={s} className="chip transition-colors group-hover:border-white/20">
+                      {s}
+                    </li>
+                  ))}
+                </ul>
+              </motion.article>
+            </DepthLayer>
           ))}
         </div>
       </div>

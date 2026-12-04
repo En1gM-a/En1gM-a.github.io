@@ -2,9 +2,11 @@ import { useRef, useState } from "react"
 import { motion, useReducedMotion, useScroll, useTransform, type MotionValue } from "motion/react"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { Counter } from "./fx/Counter"
+import { DepthLayer } from "./fx/DepthLayer"
 import { useTilt } from "./fx/useTilt"
 import { RotateIcon } from "./icons"
 import { profile, stats } from "../data/content"
+import { soundEngine } from "../audio/engine"
 
 function Rich({ text }: { text: string }) {
   return (
@@ -171,9 +173,12 @@ function CrewCard() {
 
       <button
         type="button"
-        onClick={() => setFlipped((f) => !f)}
+        onClick={() => {
+          soundEngine.playCardFlip()
+          setFlipped((f) => !f)
+        }}
         aria-pressed={flipped}
-        className="label mx-auto mt-5 flex min-h-11 items-center gap-2 rounded-full border border-white/20 bg-void/65 px-5 text-dim backdrop-blur-md transition-colors hover:border-cyan/50 hover:text-ink"
+        className="label mx-auto mt-5 flex min-h-11 items-center gap-2 rounded-full border border-white/20 bg-deep/45 px-5 text-dim backdrop-blur-md transition-[border-color,background-color,color] hover:border-cyan/50 hover:bg-deep/65 hover:text-ink"
       >
         <RotateIcon width={14} height={14} /> {flipped ? "Show ID" : "Flip card"}
       </button>
@@ -189,35 +194,39 @@ export function About() {
       <Statement />
 
       <div className="mt-14 grid items-start gap-10 lg:mt-20 lg:grid-cols-12 lg:gap-12">
-        <motion.div {...reveal} className="panel rounded-2xl p-6 sm:p-9 lg:col-span-7">
-          <div className="max-w-[66ch] space-y-5 text-[17px] leading-relaxed text-dim sm:text-lg">
-            {profile.bio.map((p) => (
-              <p key={p.slice(0, 24)}>
-                <Rich text={p} />
-              </p>
-            ))}
-          </div>
-          <dl className="mt-8 grid gap-x-8 gap-y-3 border-t border-line pt-6 font-mono text-[13px] sm:grid-cols-2">
-            {[
-              ["Studying", "BS Computer Engineering"],
-              ["Focus", "Full-stack · web, mobile, desktop"],
-              ["Interests", "Software, hardware, space"],
-              ["Status", "Open to opportunities"],
-            ].map(([k, v]) => (
-              <div key={k} className="flex gap-3">
-                <dt className="w-20 shrink-0 text-faint uppercase">{k}</dt>
-                <dd className="text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-7 font-mono text-sm text-faint">
-            <span className="text-cyan">&gt;</span> {profile.footnote}
-          </p>
-        </motion.div>
+        <DepthLayer offset={14} scaleRange={[0.985, 1, 0.99]} className="lg:col-span-7">
+          <motion.div {...reveal} className="panel brackets relative rounded-2xl p-6 sm:p-9">
+            <div className="max-w-[66ch] space-y-5 text-[17px] leading-relaxed text-dim sm:text-lg">
+              {profile.bio.map((p) => (
+                <p key={p.slice(0, 24)}>
+                  <Rich text={p} />
+                </p>
+              ))}
+            </div>
+            <dl className="mt-8 grid gap-x-8 gap-y-3 border-t border-line pt-6 font-mono text-[13px] sm:grid-cols-2">
+              {[
+                ["Studying", "BS Computer Engineering"],
+                ["Focus", "Full-stack · web, mobile, desktop"],
+                ["Interests", "Software, hardware, space"],
+                ["Status", "Open to opportunities"],
+              ].map(([k, v]) => (
+                <div key={k} className="flex gap-3">
+                  <dt className="w-20 shrink-0 text-faint uppercase">{k}</dt>
+                  <dd className="text-ink">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-7 font-mono text-sm text-faint">
+              <span className="text-cyan">&gt;</span> {profile.footnote}
+            </p>
+          </motion.div>
+        </DepthLayer>
 
-        <motion.div {...reveal} transition={{ ...reveal.transition, delay: 0.1 }} className="lg:col-span-5">
-          <CrewCard />
-        </motion.div>
+        <DepthLayer offset={28} className="lg:col-span-5">
+          <motion.div {...reveal} transition={{ ...reveal.transition, delay: 0.1 }}>
+            <CrewCard />
+          </motion.div>
+        </DepthLayer>
       </div>
     </section>
   )

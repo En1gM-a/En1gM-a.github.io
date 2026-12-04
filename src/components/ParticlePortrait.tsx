@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import * as THREE from "three"
 import { GPUComputationRenderer, type Variable } from "three/addons/misc/GPUComputationRenderer.js"
+import { soundEngine } from "../audio/engine"
 
 const SETTLE = 2.4 // seconds for the rocks to fly in and come to rest
 const SCAN_EVERY = 6.5 // seconds between security sweeps
@@ -306,9 +307,36 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const here = new THREE.Vector2()
     const prevPointer = new THREE.Vector2(-1, -1)
     let stir = 0
+    let swishLevel = 0
+    let lastSwishSent = 0
+    let hitMask: Uint8Array | null = null
+    let hitCols = 0
+    let hitRows = 0
+    const hitBox = { left: 0, top: 0, w: 1, h: 1 }
     const toClip = new THREE.Matrix4()
     const unitScale = new THREE.Matrix4()
     const inverseTurn = new THREE.Quaternion()
+
+    const overPortrait = (px: number, py: number) => {
+      if (!hitMask || hitCols < 1 || hitRows < 1) return false
+      const u = (px - hitBox.left) / hitBox.w
+      const v = (py - hitBox.top) / hitBox.h
+      if (u < -0.06 || u > 1.06 || v < -0.06 || v > 1.06) return false
+      const c0 = Math.max(0, Math.min(hitCols - 1, Math.floor(u * hitCols)))
+      const r0 = Math.max(0, Math.min(hitRows - 1, Math.floor(v * hitRows)))
+      // Check small halo around pointer matching the GPU shader's reach radius
+      const rad = 5
+      for (let dr = -rad; dr <= rad; dr += 2) {
+        const rr = r0 + dr
+        if (rr < 0 || rr >= hitRows) continue
+        const rowOff = rr * hitCols
+        for (let dc = -rad; dc <= rad; dc += 2) {
+          const cc = c0 + dc
+          if (cc >= 0 && cc < hitCols && hitMask[rowOff + cc]) return true
+        }
+      }
+      return false
+    }
 
     const build = () => {
       const rect = canvas.getBoundingClientRect()
@@ -353,11 +381,20 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       const homes: number[] = []
       const seeds: number[] = []
       const colors: number[] = []
+      const mask = new Uint8Array(cols * rows)
+      hitMask = mask
+      hitCols = cols
+      hitRows = rows
+      hitBox.left = cx - drawW / 2
+      hitBox.top = cy - drawH / 2
+      hitBox.w = Math.max(1, drawW)
+      hitBox.h = Math.max(1, drawH)
       for (let row = 0; row < rows; row++)
         for (let col = 0; col < cols; col++) {
           const i = (row * cols + col) * 4
           // Every part of the person becomes rock, dark ones included, so eyes, brows and hair read as dark stone
           if (data[i + 3] < 128) continue
+          mask[row * cols + col] = 1
           const lum = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255
           const x = (col + 0.5) * (drawW / cols) - drawW / 2
           const y = drawH / 2 - (row + 0.5) * (drawH / rows)
@@ -453,6 +490,22 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       stir += ((performance.now() - pointer.movedAt < 150 ? 1 : 0) - stir) * Math.min(1, dt * 8)
       u.uStir.value = stir
       u.uAspect.value = w / h
+
+      // Interactive zero-G stardust & crystal scatter audio when swishing across Karl's portrait silhouette
+      const visibleEnough = t > SETTLE * 0.45 && window.scrollY < h * 0.65
+      const touching = visibleEnough && inside && stir > 0.06 && overPortrait(pointer.x, pointer.y)
+      const moveLen = Math.hypot(u.uPointerMove.value.x * (w / h), u.uPointerMove.value.y)
+      const swipeSpeed = moveLen / Math.max(dt, 0.008)
+      const targetSwish = touching ? Math.min(1, Math.pow(swipeSpeed * 0.68, 0.82) * stir) : 0
+      swishLevel += (targetSwish - swishLevel) * Math.min(1, dt * (targetSwish > swishLevel ? 14 : 6.5))
+      const cleanSwish = swishLevel < 0.012 ? 0 : swishLevel
+      if (cleanSwish > 0 || lastSwishSent !== 0) {
+        if (Math.abs(cleanSwish - lastSwishSent) > 0.012 || cleanSwish === 0 || swipeSpeed > 0.72) {
+          lastSwishSent = cleanSwish
+          const pan = ((pointer.x / Math.max(1, w)) * 2 - 1) * 0.58
+          soundEngine.setPortraitSwish(cleanSwish, touching ? pan : 0, touching && swipeSpeed > 0.72)
+        }
+      }
       u.uTime.value = t
       u.uDelta.value = dt
       positions.material.uniforms.uDelta.value = dt
@@ -499,6 +552,11 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const pause = () => {
       running = false
       cancelAnimationFrame(raf)
+      if (lastSwishSent !== 0) {
+        swishLevel = 0
+        lastSwishSent = 0
+        soundEngine.setPortraitSwish(0, 0)
+      }
     }
 
     const onResize = () => {
@@ -521,6 +579,11 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       pointer.y = 1e5
       pointer.nx = 0
       pointer.ny = 0
+      if (lastSwishSent !== 0) {
+        swishLevel = 0
+        lastSwishSent = 0
+        soundEngine.setPortraitSwish(0, 0)
+      }
     }
     const onVisibility = () => (document.hidden ? pause() : play())
     const io = new IntersectionObserver(([entry]) => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import { bootReady } from "../boot"
+import { soundEngine } from "../audio/engine"
 
 /**
  * Intro timeline, the Big Bang after NASA's visualisation of it:
@@ -49,6 +50,7 @@ export function useIntro() {
   const skip = useCallback(() => {
     timers.current.forEach(clearTimeout)
     timers.current = []
+    soundEngine.skipIntro()
     // Before the decrypt there is no word on screen to fly into place, so fade it in instead
     if (stageRef.current < STAGE.decrypt) setSkipped(true)
     setStage(STAGE.done)
@@ -84,7 +86,7 @@ export function useIntro() {
   }, [stage])
 
   useEffect(() => {
-    if (stage >= STAGE.settle) return
+    if (stage < STAGE.spark || stage >= STAGE.settle) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Enter" || e.key === " ") skip()
     }

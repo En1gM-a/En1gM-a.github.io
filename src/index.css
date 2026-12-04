@@ -11,10 +11,10 @@
   --color-void: #030409;
   --color-deep: #070a16;
   --color-panel: #0b1022;
-  --color-line: rgb(156 172 220 / 0.16);
+  --color-line: rgb(180 202 246 / 0.17);
   --color-ink: #eef2fa;
-  --color-dim: #b4bdd6;
-  --color-faint: #939db9;
+  --color-dim: #c3cde3;
+  --color-faint: #9faac7;
   --color-cyan: #67e8f9;
   --color-violet: #a78bfa;
   --color-signal: #4ade80;
@@ -163,14 +163,39 @@ body {
     animation: glitch-b 0.65s steps(1) infinite;
   }
 
+  /* Smoked aerospace glassmorphism: translucent enough for the moving 3D galaxy, nebulae,
+     and star-dust to refract vividly behind the card while holding WCAG AA+ text legibility */
   .panel {
-    background: linear-gradient(180deg, rgb(14 20 40 / 0.8), rgb(8 12 26 / 0.84));
-    border: 1px solid var(--color-line);
+    background:
+      linear-gradient(135deg, rgb(186 218 255 / 0.085) 0%, rgb(135 168 235 / 0.025) 38%, rgb(3 6 16 / 0.14) 100%),
+      linear-gradient(180deg, rgb(9 14 30 / 0.38), rgb(5 8 20 / 0.5));
+    border: 1px solid rgb(186 208 255 / 0.17);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.08),
-      0 24px 56px -24px rgb(3 4 9 / 0.9);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      inset 1px 0 0 rgb(255 255 255 / 0.06),
+      inset 0 -1px 0 rgb(103 232 249 / 0.07),
+      0 22px 54px -20px rgb(2 4 12 / 0.72);
+    backdrop-filter: blur(13px) saturate(145%);
+    -webkit-backdrop-filter: blur(13px) saturate(145%);
+    text-shadow: 0 1px 10px rgb(3 4 9 / 0.62);
+  }
+
+  /* Interactive glass elevation for clickable / focusable cards */
+  .panel-interactive {
+    transition:
+      border-color 260ms ease,
+      background-color 260ms ease,
+      box-shadow 260ms ease,
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .panel-interactive:hover,
+  .panel-interactive:focus-visible {
+    border-color: rgb(186 222 255 / 0.3);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.24),
+      inset 1px 0 0 rgb(255 255 255 / 0.09),
+      inset 0 -1px 0 rgb(103 232 249 / 0.14),
+      0 26px 60px -18px rgb(2 4 12 / 0.82);
   }
 
   /* Corner brackets, like a HUD target frame. Needs a positioned element (relative or absolute). */
@@ -186,14 +211,14 @@ body {
   .brackets::before {
     top: -1px;
     left: -1px;
-    border-top: 1px solid var(--bracket, rgb(103 232 249 / 0.55));
-    border-left: 1px solid var(--bracket, rgb(103 232 249 / 0.55));
+    border-top: 1px solid var(--bracket, rgb(103 232 249 / 0.65));
+    border-left: 1px solid var(--bracket, rgb(103 232 249 / 0.65));
   }
   .brackets::after {
     bottom: -1px;
     right: -1px;
-    border-bottom: 1px solid var(--bracket, rgb(103 232 249 / 0.55));
-    border-right: 1px solid var(--bracket, rgb(103 232 249 / 0.55));
+    border-bottom: 1px solid var(--bracket, rgb(103 232 249 / 0.65));
+    border-right: 1px solid var(--bracket, rgb(103 232 249 / 0.65));
   }
 
   .chip {
@@ -202,9 +227,11 @@ body {
     line-height: 1;
     padding: 7px 11px;
     border-radius: 999px;
-    border: 1px solid var(--color-line);
-    background: rgb(255 255 255 / 0.045);
+    border: 1px solid rgb(186 208 255 / 0.17);
+    background: rgb(10 16 34 / 0.38);
     color: var(--color-dim);
+    backdrop-filter: blur(8px) saturate(130%);
+    -webkit-backdrop-filter: blur(8px) saturate(130%);
     white-space: nowrap;
   }
 
@@ -225,12 +252,35 @@ body {
   }
 }
 
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .panel {
+    background: linear-gradient(180deg, rgb(12 18 36 / 0.88), rgb(7 10 22 / 0.92));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .panel {
+    background: linear-gradient(180deg, rgb(12 18 36 / 0.9), rgb(7 10 22 / 0.94));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .chip {
+    background: rgb(12 18 36 / 0.85);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 @media (forced-colors: active) {
   .silver {
     background: none;
     color: CanvasText;
     -webkit-text-fill-color: CanvasText;
     filter: none;
+  }
+  .panel,
+  .chip {
+    border: 1px solid CanvasText;
   }
 }
 

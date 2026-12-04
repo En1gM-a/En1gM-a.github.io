@@ -115,13 +115,60 @@ const cloudFragment = /* glsl */ `
   }
 `
 
+// World-space volumetric curtain variant: dissolves softly before near-clip and at grazing angles so
+// the camera can glide straight through ionized nebula veils with zero flat-card pop or hard edges
+const worldQuadVertex = /* glsl */ `
+  varying vec2 vUv;
+  varying float vViewDepth;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vViewDepth = -mv.z;
+    vViewNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const worldCloudFragment = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uDim;
+  varying vec2 vUv;
+  varying float vViewDepth;
+  varying vec3 vViewNormal;
+  varying vec3 vViewDir;
+  vec2 rot(vec2 uv, float a) { uv -= 0.5; float c = cos(a); float s = sin(a); return mat2(c, -s, s, c) * uv + 0.5; }
+  void main() {
+    float nearFade = smoothstep(2.0, 9.0, vViewDepth);
+    if (nearFade <= 0.002) discard;
+    float grazing = pow(max(1e-4, abs(dot(normalize(vViewDir), normalize(vViewNormal)))), 0.75);
+    float a = uTime * 0.012;
+    vec3 c1 = texture2D(uMap, rot(vUv, a)).rgb;
+    vec3 c2 = texture2D(uMap, rot((vUv - 0.5) * 0.94 + 0.5, -a * 1.4 + 0.6)).rgb;
+    vec3 col = mix(c1, c2, 0.3 + 0.2 * sin(uTime * 0.05));
+    col *= 1.0 - smoothstep(0.26, 0.49, length(vUv - 0.5));
+    vec3 lit = col * uOpacity * uDim * nearFade * (0.28 + 0.72 * grazing);
+    float alpha = clamp(max(lit.r, max(lit.g, lit.b)), 0.0, 1.0);
+    gl_FragColor = vec4(lit, alpha);
+  }
+`
+
 const rgb = (hex: number) => new THREE.Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255)
 
 /**
  * Bake one texture per palette (one-time GPU pass each). The noise shader is heavy for Direct3D's
  * compiler, so it compiles off the main thread first.
  */
-export async function bakeNebulae(renderer: THREE.WebGLRenderer, palettes: NebulaPalette[], size: number) {
+export async function bakeNebulae(
+  renderer: THREE.WebGLRenderer,
+  palettes: NebulaPalette[],
+  size: number,
+  isDisposed?: () => boolean,
+) {
   const scene = new THREE.Scene()
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   const mat = new THREE.ShaderMaterial({
@@ -139,6 +186,11 @@ export async function bakeNebulae(renderer: THREE.WebGLRenderer, palettes: Nebul
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat)
   scene.add(quad)
   await renderer.compileAsync(scene, cam).catch(() => {})
+  if (isDisposed?.()) {
+    quad.geometry.dispose()
+    mat.dispose()
+    return []
+  }
   const previous = renderer.getRenderTarget()
   const targets = palettes.map(([gas, dust, deep, rim, accent], i) => {
     const rt = new THREE.WebGLRenderTarget(size, size)
@@ -160,10 +212,13 @@ export async function bakeNebulae(renderer: THREE.WebGLRenderer, palettes: Nebul
 }
 
 /** An additive, billowing quad showing a baked nebula; set uniforms.uOpacity to fade it */
-export function nebulaMaterial(map: THREE.Texture | null = null) {
+export function nebulaMaterial(map: THREE.Texture | null = null, opts?: { worldSpace?: boolean }) {
+  const world = !!opts?.worldSpace
   return new THREE.ShaderMaterial({
-    vertexShader: quadVertex,
-    fragmentShader: cloudFragment,
+    vertexShader: world ? worldQuadVertex : quadVertex,
+    fragmentShader: world ? worldCloudFragment : cloudFragment,
+    side: world ? THREE.DoubleSide : THREE.FrontSide,
+    forceSinglePass: world,
     transparent: true,
     depthWrite: false,
     blending: THREE.CustomBlending,
@@ -172,6 +227,8 @@ export function nebulaMaterial(map: THREE.Texture | null = null) {
     blendDst: THREE.OneFactor,
     blendSrcAlpha: THREE.OneFactor,
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { uMap: { value: map }, uTime: { value: Math.random() * 100 }, uOpacity: { value: 0 } },
+    uniforms: world
+      ? { uMap: { value: map }, uTime: { value: Math.random() * 100 }, uOpacity: { value: 0 }, uDim: { value: 1 } }
+      : { uMap: { value: map }, uTime: { value: Math.random() * 100 }, uOpacity: { value: 0 } },
   })
 }
