@@ -6,6 +6,7 @@ import {
   TIER2_IDS,
   type SoundId,
 } from "./manifest"
+import { computeVoyageAudioPolicy } from "../three/flightGuards"
 
 export type VoyageAudioState = {
   route: number
@@ -1044,7 +1045,9 @@ class SpaceSoundEngine {
 
   private applyVoyageAudio() {
     const ctx = this.ctx
-    if (!ctx || !this.enabled) return
+    if (!ctx || !computeVoyageAudioPolicy(this.pilotActive, this.enabled, this.voyageState.inside).allowVoyageApply) {
+      return
+    }
     const now = ctx.currentTime
     const { route, warp, inside, inspecting, wide, dragVel = 0 } = this.voyageState
 
@@ -1171,6 +1174,9 @@ class SpaceSoundEngine {
     if (this.warpGain) this.warpGain.gain.setTargetAtTime(0, now, 0.22)
     if (this.ambienceVoyageGain) this.ambienceVoyageGain.gain.setTargetAtTime(1, now, 0.35)
     for (const ch of this.planetChannels.values()) ch.gain.gain.setTargetAtTime(0, now, 0.22)
+    if (computeVoyageAudioPolicy(false, this.enabled, this.voyageState.inside).restoreVoyageOnStop) {
+      this.applyVoyageAudio()
+    }
   }
 
   /** Ensure clean disposal if ever needed (e.g., HMR) */

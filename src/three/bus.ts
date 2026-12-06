@@ -8,6 +8,7 @@ export type ExperienceMode = "steady" | "pilot"
 let galaxy: Galaxy | null = null
 let mode: ExperienceMode = "steady"
 let webglAvailable = true
+let lastPaused = false
 
 const modeListeners = new Set<() => void>()
 const webglListeners = new Set<() => void>()
@@ -20,7 +21,11 @@ export const galaxyBus = {
     g?.setExperienceMode(mode)
   },
   warp: (amount: number) => galaxy?.setWarp(amount),
-  pause: (paused: boolean) => galaxy?.setPaused(paused),
+  pause: (paused: boolean) => {
+    lastPaused = paused
+    galaxy?.setPaused(paused)
+  },
+  isPaused: (): boolean => lastPaused,
   getExperienceMode: (): ExperienceMode => mode,
   setExperienceMode: (next: ExperienceMode) => {
     if (next === mode) return

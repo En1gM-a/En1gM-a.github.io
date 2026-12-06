@@ -3,10 +3,11 @@ import { projects } from "../data/content"
 import { createAstronaut, type Astronaut } from "./astronaut"
 import { createPlanetBaker, createPlanetLook, type PlanetLook } from "./planets"
 import { STAR_LANDMARKS } from "./starSystemLayout"
+import { canBakeNextPlanet } from "./flightGuards"
 
 export type StarSystem = {
   root: THREE.Group
-  update: (camera: THREE.PerspectiveCamera, time: number, dt: number, visibility: number) => void
+  update: (camera: THREE.PerspectiveCamera, time: number, dt: number, visibility: number, allowBake?: boolean) => void
   getBakeProgress: () => number
   dispose: () => void
 }
@@ -387,14 +388,14 @@ export function createStarSystem(
   return {
     root,
     getBakeProgress: () => (planets.length === 0 ? 1 : nextBakeIndex / planets.length),
-    update: (camera, time, dt, visibility) => {
+    update: (camera, time, dt, visibility, allowBake = true) => {
       if (disposed) return
       const vis = Math.min(1, Math.max(0, visibility))
       root.visible = vis > 0.005
       if (!root.visible) return
 
-      // Staggered lazy bake: strictly 1 planet per animation frame so Flight Mode launch never drops frames
-      if (nextBakeIndex < planets.length) {
+      // Staggered lazy bake: strictly 1 planet per animation frame while Space Flight is active (aborts on early exit)
+      if (canBakeNextPlanet(disposed, root.visible, allowBake, nextBakeIndex, planets.length)) {
         const entry = planets[nextBakeIndex]
         const proj = projects[entry.projectIndex]
         if (proj) {

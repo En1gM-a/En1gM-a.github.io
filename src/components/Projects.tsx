@@ -320,19 +320,34 @@ function Voyage({ wide }: { wide: boolean }) {
   })
   useEffect(() => {
     const update = () => {
-      const inside = entryRaw.get() * (1 - exit.get())
+      if (galaxyBus.getExperienceMode() === "pilot") return
+      // Near the top of the page (boot, Hero, replay), never let stale scroll progress hide/pause the galaxy
+      const inside = window.scrollY < 100 ? 0 : entryRaw.get() * (1 - exit.get())
       // The voyage has its own sky; the backdrop fades out so its frozen frame never shows through
       galaxyBus.dim.set(1 - inside)
       // Only one 3D scene renders at a time once the voyage fills the screen
       galaxyBus.pause(inside > 0.97)
       soundEngine.setVoyageState({ inside, route: route.get(), warp: warp.get(), wide })
     }
+    const onExperience = () => {
+      const inPilot = galaxyBus.getExperienceMode() === "pilot"
+      if (inPilot) {
+        sceneRef.current?.setPaused(true)
+        sceneRef.current?.setInspect(false)
+        setInspecting(false)
+      } else {
+        sceneRef.current?.setPaused(false)
+        update()
+      }
+    }
     const a = entryRaw.on("change", update)
     const b = exit.on("change", update)
-    update()
+    const c = galaxyBus.subscribeExperienceMode(onExperience)
+    onExperience()
     return () => {
       a()
       b()
+      c()
       galaxyBus.dim.set(1)
       galaxyBus.warp(0)
       galaxyBus.pause(false)
@@ -355,6 +370,7 @@ function Voyage({ wide }: { wide: boolean }) {
           onDragVelocity: (dragVel) => soundEngine.setVoyageState({ dragVel }),
         })
         sceneRef.current = scene
+        if (scene && galaxyBus.getExperienceMode() === "pilot") scene.setPaused(true)
         // Without WebGL there is nothing to wait for
         if (!scene) bootDone("voyage")
       })

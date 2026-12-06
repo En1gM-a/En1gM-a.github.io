@@ -21,6 +21,7 @@ import { profile } from "./data/content"
 import { holdScroll, snapSmoothScroll, startSmoothScroll } from "./smoothScroll"
 import { notifyTeleport } from "./scrollKinematics"
 import { galaxyBus } from "./three/bus"
+import { computePilotExitLifecycle } from "./three/flightGuards"
 
 function ScrollProgress() {
   const { scrollYProgress } = useScroll()
@@ -46,6 +47,8 @@ export default function App() {
   )
   const inPilot = experienceMode === "pilot" && !reduce
   const savedScrollRef = useRef(0)
+  const savedDimRef = useRef(1)
+  const savedPausedRef = useRef(false)
   const pendingJumpRef = useRef<string | null>(null)
   const wasPilotRef = useRef(false)
 
@@ -54,37 +57,53 @@ export default function App() {
   // Velocity-reactive cosmic drift audio while scrolling through space
   useEffect(() => (online && !inPilot ? startScrollFlight() : undefined), [online, inPilot])
 
-  // Lock page scroll, un-dim/un-pause the shared galaxy (even if entered mid-Voyage), and restore cleanly on exit
+  // Lock page scroll while flying without clobbering Projects' pre-pilot dim/paused state, and honor BlackHole lock
   useEffect(() => {
     if (inPilot) {
       wasPilotRef.current = true
       savedScrollRef.current = window.scrollY
+      savedDimRef.current = galaxyBus.dim.get()
+      savedPausedRef.current = galaxyBus.isPaused()
       holdScroll(true)
       document.documentElement.style.overflow = "hidden"
-      galaxyBus.dim.set(1)
-      galaxyBus.pause(false)
       preloadHoleFilm()
       soundEngine.preloadBlackHole()
       return
     }
     if (!wasPilotRef.current) return
     wasPilotRef.current = false
-    document.documentElement.style.overflow = ""
-    holdScroll(false)
 
     const targetSection = pendingJumpRef.current
     pendingJumpRef.current = null
-    if (targetSection) {
-      const el = document.getElementById(targetSection)
-      const y = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY) : savedScrollRef.current
-      notifyTeleport()
-      window.scrollTo({ top: y, behavior: "instant" })
-      snapSmoothScroll(y)
-    } else if (!falling) {
-      const y = savedScrollRef.current
-      notifyTeleport()
-      window.scrollTo({ top: y, behavior: "instant" })
-      snapSmoothScroll(y)
+    const plan = computePilotExitLifecycle({
+      falling,
+      targetSection,
+      savedScrollY: savedScrollRef.current,
+      savedDim: savedDimRef.current,
+      savedPaused: savedPausedRef.current,
+    })
+
+    if (plan.releaseScrollHold) {
+      document.documentElement.style.overflow = ""
+      holdScroll(false)
+    }
+
+    galaxyBus.dim.set(plan.restoreDim)
+    galaxyBus.pause(plan.restorePaused)
+
+    if (plan.restoreScroll) {
+      if (targetSection) {
+        const el = document.getElementById(targetSection)
+        const y = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY) : savedScrollRef.current
+        notifyTeleport()
+        window.scrollTo({ top: y, behavior: "instant" })
+        snapSmoothScroll(y)
+      } else {
+        const y = savedScrollRef.current
+        notifyTeleport()
+        window.scrollTo({ top: y, behavior: "instant" })
+        snapSmoothScroll(y)
+      }
     }
   }, [inPilot, falling])
 
@@ -103,10 +122,8 @@ export default function App() {
     return galaxyBus.pilot.subscribeBlackHole(() => {
       if (reduce) return
       pendingJumpRef.current = null
-      galaxyBus.setExperienceMode("steady")
-      document.documentElement.style.overflow = ""
-      holdScroll(false)
       setFalling(true)
+      galaxyBus.setExperienceMode("steady")
     })
   }, [reduce])
 

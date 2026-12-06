@@ -5,6 +5,12 @@ import { STAR_LANDMARKS, getLandmarkByHotkey, getLandmarkById } from "../three/s
 import type { PilotHudSnapshot, PilotSubMode } from "../three/flightPilot"
 import { soundEngine } from "../audio/engine"
 import { useAudio } from "../audio/useAudio"
+import {
+  canBeginCanvasDrag,
+  formatBoostLabel,
+  getLandmarkMarkerState,
+  shouldInterceptFlightKey,
+} from "../three/flightGuards"
 import { FlightInspectCard } from "./FlightInspectCard"
 
 type Props = {
@@ -49,6 +55,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
   const reticleRollRef = useRef<SVGGElement>(null)
   const boostBarRef = useRef<HTMLDivElement>(null)
   const boostLabelRef = useRef<HTMLSpanElement>(null)
+  const mobileBoostBarRef = useRef<HTMLSpanElement>(null)
   const bhVignetteRef = useRef<HTMLDivElement>(null)
   const markerRefs = useRef<(HTMLButtonElement | null)[]>([])
   const markerDistRefs = useRef<(HTMLSpanElement | null)[]>([])
@@ -159,8 +166,11 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         boostBarRef.current.style.transform = `scaleX(${Math.max(0.02, snap.boostEnergy).toFixed(3)})`
         boostBarRef.current.style.opacity = snap.boosting ? "1" : "0.82"
       }
+      if (mobileBoostBarRef.current) {
+        mobileBoostBarRef.current.style.transform = `scaleX(${Math.max(0.02, snap.boostEnergy).toFixed(3)})`
+      }
       if (boostLabelRef.current) {
-        boostLabelRef.current.textContent = snap.boosting ? "AFTERBURNER" : `${Math.round(snap.boostEnergy * 100)}%`
+        boostLabelRef.current.textContent = formatBoostLabel(snap.boosting, snap.boostEnergy)
       }
       if (bhVignetteRef.current) {
         bhVignetteRef.current.style.opacity = (snap.blackHolePull * 0.72).toFixed(3)
@@ -176,8 +186,13 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         if (!el) continue
         const isLocked = snap.lockedLandmarkId === lm.id
         const isCandidate = snap.lockCandidateId === lm.id && !isLocked
+        const state = getLandmarkMarkerState({ visible: lm.visible, locked: isLocked, x: lm.x, y: lm.y })
 
-        if (lm.visible && !isLocked) {
+        el.style.visibility = state.visibility
+        el.tabIndex = state.tabIndex
+        el.setAttribute("aria-hidden", state.ariaHidden)
+
+        if (state.show) {
           const px = lm.x * w
           const py = lm.y * h
           el.style.opacity = isCandidate ? "1" : lm.dist < 45 ? "0.88" : "0.52"
@@ -188,7 +203,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         } else {
           el.style.opacity = "0"
           el.style.pointerEvents = "none"
-          if (!lm.visible && lm.id === snap.nearestLandmarkId && !isLocked) {
+          if (!state.show && lm.id === snap.nearestLandmarkId && !isLocked) {
             chevronTarget = { x: lm.inFront ? lm.x : 1 - lm.x, y: lm.inFront ? lm.y : 1 - lm.y, accent: lm.accent }
           }
         }
@@ -238,7 +253,9 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return
+      const targetEl = e.target as Element | null
+      const isEditable = Boolean(targetEl?.closest?.("input, textarea, select, [contenteditable]"))
+      const isInteractiveButton = Boolean(targetEl?.closest?.("button, a, [role='button']"))
 
       if (e.key === "Escape") {
         e.preventDefault()
@@ -248,6 +265,19 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
           soundEngine.playUiTick()
           onExit()
         }
+        return
+      }
+
+      if (
+        !shouldInterceptFlightKey({
+          key: e.key,
+          code: e.code,
+          isEditable,
+          isInteractiveButton,
+          hasLockCandidate: Boolean(prevDiscreteRef.current.candidateId),
+          hasLockedOrbit: Boolean(prevDiscreteRef.current.lockedId),
+        })
+      ) {
         return
       }
 
@@ -263,9 +293,9 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         galaxyBus.pilot.resumeCruise()
         return
       }
-      if (lower === "f" || (e.key === "Enter" && prevDiscreteRef.current.candidateId && !prevDiscreteRef.current.lockedId)) {
+      if (lower === "f" || e.key === "Enter") {
         const cid = prevDiscreteRef.current.candidateId
-        if (cid) {
+        if (cid && !prevDiscreteRef.current.lockedId) {
           e.preventDefault()
           galaxyBus.pilot.lockOrbit(cid)
         }
@@ -312,6 +342,10 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
       dragRef.current.active = false
       dragRef.current.sx = 0
       dragRef.current.sy = 0
+      stickRef.current.active = false
+      stickRef.current.sx = 0
+      stickRef.current.sy = 0
+      if (stickKnobRef.current) stickKnobRef.current.style.transform = "translate3d(0, 0, 0)"
       uiBoostRef.current = false
       syncControlInput()
     }
@@ -327,10 +361,10 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
     }
   }, [onExit])
 
-  // Open-space passive head-look & click-drag flight stick
+  // Open-space passive head-look & primary-button click-drag flight stick
   const onSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch") return
-    if ((e.target as Element | null)?.closest?.("button, a, [data-hud-interactive]")) return
+    const onInteractive = Boolean((e.target as Element | null)?.closest?.("button, a, [data-hud-interactive]"))
+    if (!canBeginCanvasDrag({ pointerType: e.pointerType, button: e.button, onInteractive })) return
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
       active: true,
@@ -511,7 +545,9 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
                 if (isCandidate) galaxyBus.pilot.lockOrbit(lm.id)
                 else galaxyBus.pilot.warpTo(lm.id)
               }}
-              style={{ opacity: 0, willChange: "transform, opacity" }}
+              style={{ opacity: 0, visibility: "hidden", willChange: "transform, opacity" }}
+              tabIndex={-1}
+              aria-hidden="true"
               className="group absolute top-0 left-0 flex flex-col items-center gap-1 focus:outline-none"
             >
               <span
@@ -574,8 +610,8 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         className="pointer-events-auto fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-4"
       >
         <div className="flex items-center gap-2">
-          <div className="flex h-10 items-center gap-2 rounded-full border border-white/18 bg-void/68 px-3.5 font-mono text-[11px] tracking-[0.14em] text-ink backdrop-blur-md">
-            <span className="text-[9px] text-dim uppercase">VEL</span>
+          <div className="flex h-10 items-center gap-2 rounded-full border border-white/18 bg-void/68 px-3 font-mono text-[11px] tracking-[0.14em] text-ink backdrop-blur-md sm:px-3.5">
+            <span className="hidden text-[9px] text-dim uppercase sm:inline">VEL</span>
             <span ref={speedTextRef} className="tabular-nums text-cyan">
               0.22c
             </span>
@@ -587,7 +623,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
               if (subMode !== "cruise") galaxyBus.pilot.resumeCruise()
             }}
             title={subMode === "cruise" ? "Scenic Autopilot active — drag or press WASD to take control" : "Click or press C to resume Autopilot Cruise"}
-            className={`hidden h-10 items-center gap-2 rounded-full border px-3.5 font-mono text-[10px] tracking-[0.16em] uppercase backdrop-blur-md transition-colors sm:flex ${
+            className={`flex h-10 items-center gap-1.5 rounded-full border px-3 font-mono text-[10px] tracking-[0.14em] uppercase backdrop-blur-md transition-colors sm:gap-2 sm:px-3.5 sm:tracking-[0.16em] ${
               subMode === "cruise"
                 ? "border-cyan/50 bg-cyan/12 text-ink"
                 : subMode === "warp"
@@ -600,7 +636,8 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
                 subMode === "cruise" ? "bg-cyan" : subMode === "warp" ? "bg-violet" : "bg-signal"
               }`}
             />
-            {SUBMODE_LABEL[subMode]}
+            <span className="sm:hidden">{subMode === "cruise" ? "Auto" : subMode === "warp" ? "Warp" : "Auto"}</span>
+            <span className="hidden sm:inline">{SUBMODE_LABEL[subMode]}</span>
           </button>
         </div>
 
@@ -722,7 +759,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
                 className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-cyan to-violet"
               />
             </span>
-            <span ref={boostLabelRef} className="w-10 text-right font-mono text-[10px] tabular-nums text-dim">
+            <span ref={boostLabelRef} className="min-w-11 shrink-0 text-right font-mono text-[10px] tabular-nums text-dim">
               100%
             </span>
           </button>
@@ -825,9 +862,15 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
             onPointerDown={() => setBoostHeld(true)}
             onPointerUp={() => setBoostHeld(false)}
             onPointerCancel={() => setBoostHeld(false)}
-            className="grid size-16 place-items-center rounded-full border border-violet/60 bg-violet/22 font-mono text-[10px] font-semibold tracking-[0.14em] text-ink uppercase backdrop-blur-md active:scale-95"
+            className="flex size-16 flex-col items-center justify-center gap-1 rounded-full border border-violet/60 bg-violet/22 px-2 font-mono text-[10px] font-semibold tracking-[0.14em] text-ink uppercase backdrop-blur-md active:scale-95"
           >
-            Boost
+            <span>Boost</span>
+            <span className="relative h-1 w-9 overflow-hidden rounded-full bg-white/18">
+              <span
+                ref={mobileBoostBarRef}
+                className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-cyan to-violet"
+              />
+            </span>
           </button>
         </div>
       </div>

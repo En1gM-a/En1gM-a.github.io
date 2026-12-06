@@ -817,7 +817,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
       camDir = 1
       camU = 0.45
 
-      if (starSystem) starSystem.update(camera, time, dt, pilotVis)
+      if (starSystem) starSystem.update(camera, time, dt, pilotVis, true)
       galaxyBus.pilot.emitHud(snap)
 
       if (snap.lockCandidateId && snap.lockCandidateId !== lastLockCandidate && snap.subMode !== "orbit") {
@@ -852,7 +852,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     } else {
       pilotVis = Math.max(0, pilotVis - dt * 3.2)
       propsFade = Math.min(1, propsFade + dt * 2.8)
-      if (starSystem && pilotVis > 0) starSystem.update(camera, time, dt, pilotVis)
+      if (starSystem && pilotVis > 0) starSystem.update(camera, time, dt, pilotVis, false)
       else if (starSystem) starSystem.root.visible = false
 
       const camState = composer.update(camera, {

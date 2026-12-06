@@ -22,6 +22,8 @@ export type VoyageState = { p: number; warp: number; entry: number }
 export type Voyage = {
   pulseArrival: (index: number) => void
   setInspect: (on: boolean) => void
+  /** Externally pause/resume rendering (e.g. while Cinematic Space Flight owns the viewport) */
+  setPaused: (paused: boolean) => void
   dispose: () => void
 }
 
@@ -632,8 +634,9 @@ export function createVoyage(
     renderer.render(scene, camera)
   }
 
+  let externalPaused = false
   const play = () => {
-    if (running || !onScreen || document.hidden) return
+    if (running || externalPaused || !onScreen || document.hidden) return
     running = true
     last = performance.now()
     renderer.setAnimationLoop(render)
@@ -641,6 +644,15 @@ export function createVoyage(
   const pause = () => {
     running = false
     renderer.setAnimationLoop(null)
+  }
+  const setPaused = (p: boolean) => {
+    externalPaused = p
+    if (p) {
+      drag.active = false
+      pause()
+    } else {
+      play()
+    }
   }
 
   const io = new IntersectionObserver(([e]) => {
@@ -662,7 +674,7 @@ export function createVoyage(
     }
   }
   const onDown = (e: PointerEvent) => {
-    if (!inspecting) return
+    if (!inspecting || externalPaused) return
     drag.active = true
     drag.x = e.clientX
     drag.y = e.clientY
@@ -683,6 +695,7 @@ export function createVoyage(
   return {
     pulseArrival,
     setInspect,
+    setPaused,
     dispose: () => {
       pause()
       activeAnims.forEach((a) => a.pause())
