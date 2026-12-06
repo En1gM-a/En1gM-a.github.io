@@ -18,6 +18,8 @@ export type FlightFeedback = {
   near: number
   far: number
   teleported: boolean
+  /** 1 in normal scroll mode, fades to 0 in Space Flight so Pass 2 never overlaps the world-space EVA station */
+  pilotFade?: number
 }
 
 export type Props = {
@@ -292,8 +294,11 @@ export function createProps(
         -d,
       )
       if (astro.loaded() && loadedAt < 0) loadedAt = time
+      const pilotFade = flight.pilotFade ?? 1
       const enter = loadedAt < 0 ? 0 : reduce ? 1 : smooth(Math.min(1, (time - loadedAt) / 1.8))
-      target.x += (1 - fade * enter) * halfW * 0.9
+      const visScale = fade * enter * pilotFade
+      astro.root.visible = visScale > 0.02
+      target.x += (1 - visScale) * halfW * 0.9
       if (!placed || reduce || jumped) {
         pos.copy(target)
         placed = true
@@ -351,7 +356,7 @@ export function createProps(
       astroPx.x = (screen.x * 0.5 + 0.5) * window.innerWidth
       astroPx.y = (-screen.y * 0.5 + 0.5) * vh
       astroPx.r = (1.25 / halfH) * vh * 0.5
-      grabbable = !reduce && astro.loaded() && fade * enter > 0.9 && galaxyBus.dim.get() > 0.5
+      grabbable = !reduce && astro.loaded() && visScale > 0.9 && galaxyBus.dim.get() > 0.5
       if (!grabbable && !grab && cursor === "grab") setCursor("")
       if (pointer.x >= 0) {
         look.x = THREE.MathUtils.clamp((pointer.x - astroPx.x) / (window.innerWidth * 0.5), -1, 1)
@@ -368,7 +373,7 @@ export function createProps(
       // Occasional shooting stars streaking across upper foreground space
       if (!reduce) {
         nextStreak -= dt
-        if (nextStreak <= 0 && fade > 0.9) {
+        if (nextStreak <= 0 && fade > 0.9 && pilotFade > 0.8) {
           const s = streaks.find((x) => x.t < 0)
           if (s) {
             const h = tan * 50

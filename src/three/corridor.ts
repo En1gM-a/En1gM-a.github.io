@@ -9,7 +9,14 @@ export type Corridor = {
   landmarkMount: THREE.Group
   /** Resolves once the world-space Hubble nebula textures finish baking */
   ready: Promise<void>
-  update: (time: number, dt: number, dim: number, arrive: number, u: number) => void
+  update: (
+    time: number,
+    dt: number,
+    dim: number,
+    arrive: number,
+    u: number,
+    pilotRelayPos?: readonly [number, number, number],
+  ) => void
   dispose: () => void
 }
 
@@ -504,7 +511,7 @@ export function createCorridor(
     root,
     landmarkMount,
     ready,
-    update: (time, dt, dim, arrive, u) => {
+    update: (time, dt, dim, arrive, u, pilotRelayPos) => {
       const fade = smooth(Math.min(1, Math.max(0, (arrive - 0.3) / 0.7)))
       timeUniform.value = reduce ? 0 : time
       fadeUniform.value = fade
@@ -519,10 +526,20 @@ export function createCorridor(
       spikeMat.uniforms.uTime.value = time
       spikeMat.uniforms.uFade.value = fade * (0.65 + 0.35 * dim)
 
-      // Reveal the Orbital Relay Beacon only across the About -> Skills fly-by window so Hero stays crisp
-      const beaconIn = smooth(Math.min(1, Math.max(0, (u - 0.24) / 0.14)))
-      const beaconOut = 1 - smooth(Math.min(1, Math.max(0, (u - 0.6) / 0.12)))
-      const beaconVis = fade * beaconIn * beaconOut
+      let beaconVis: number
+      if (pilotRelayPos) {
+        // Space Flight mode: relocate the exact same 3D tower to the outer rim at full visibility
+        landmarkMount.position.set(pilotRelayPos[0], pilotRelayPos[1], pilotRelayPos[2])
+        landmarkMount.lookAt(0, 0, 0)
+        beaconVis = fade
+      } else {
+        landmarkMount.position.set(layout.beaconPos[0], layout.beaconPos[1], layout.beaconPos[2])
+        landmarkMount.lookAt(layout.beaconLookAt[0], layout.beaconLookAt[1], layout.beaconLookAt[2])
+        // Reveal the Orbital Relay Beacon only across the About -> Skills fly-by window so Hero stays crisp
+        const beaconIn = smooth(Math.min(1, Math.max(0, (u - 0.24) / 0.14)))
+        const beaconOut = 1 - smooth(Math.min(1, Math.max(0, (u - 0.6) / 0.12)))
+        beaconVis = fade * beaconIn * beaconOut
+      }
       landmarkMount.visible = beaconVis > 0.02
       landmarkMount.scale.setScalar(0.3 + 0.7 * beaconVis)
       if (!reduce) {

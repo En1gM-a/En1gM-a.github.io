@@ -1,9 +1,14 @@
 import * as THREE from "three"
 import { animate } from "animejs"
 import { scrollKinematics } from "../scrollKinematics"
+import { soundEngine } from "../audio/engine"
+import { galaxyBus, type ExperienceMode } from "./bus"
 import { spaceEnvironment } from "./env"
 import { createFlightCurves, createSectionAnchors, mapScrollToFlightU } from "./flightPath"
 import { createCameraComposer } from "./cameraComposer"
+import { createFlightPilot, type PilotControlInput } from "./flightPilot"
+import { CRUISE_WAYPOINTS, PILOT_RELAY_POS, STAR_LANDMARKS } from "./starSystemLayout"
+import { createStarSystem, type StarSystem } from "./starSystem"
 import { createCorridor } from "./corridor"
 import { createProps } from "./props"
 
@@ -11,6 +16,16 @@ export type Galaxy = {
   /** 0..1 — how far the camera has flown in from deep space */
   arrive: (on: boolean) => void
   setWarp: (amount: number) => void
+  /** Switch live between stabilized Steady portfolio scroll ("steady") and Cinematic Space Flight ("pilot") */
+  setExperienceMode: (mode: ExperienceMode) => void
+  /** Pilot flight commands when Space Flight mode is active */
+  pilot: {
+    setInput: (partial: Partial<PilotControlInput>) => void
+    warpTo: (landmarkId: string) => boolean
+    lockOrbit: (landmarkId?: string) => boolean
+    breakOrbit: () => void
+    resumeCruise: () => void
+  }
   /** Skip rendering (the last frame stays on screen), e.g. while another scene owns the screen */
   setPaused: (paused: boolean) => void
   /** Shaders compiled and clouds baked: the first frames won't stall */
@@ -18,7 +33,14 @@ export type Galaxy = {
   dispose: () => void
 }
 
-type Options = { reduce: boolean; mobile: boolean; /** The astronaut's suit has arrived (or failed to) */ onSuit?: () => void }
+type Options = {
+  reduce: boolean
+  mobile: boolean
+  /** The astronaut's suit has arrived (or failed to) */
+  onSuit?: () => void
+  /** Fired if the WebGL context is lost and fails to restore, so the host can remount or fall back */
+  onContextLost?: () => void
+}
 
 // Deep-cosmos sky dome: sweeping Milky Way band, dark Great Rift dust lanes, and rich Hubble/JWST gas color
 const skyDomeVertex = /* glsl */ `
@@ -494,14 +516,17 @@ const DISTANT_GALAXIES: DistantGalaxySpec[] = [
   },
 ]
 
-export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit }: Options): Galaxy | null {
+export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onContextLost }: Options): Galaxy | null {
   const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75)
   let renderer: THREE.WebGLRenderer
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 1.5, alpha: true, powerPreference: "high-performance" })
+    renderer = new THREE.WebGLRenderer({ antialias: dpr < 1.5, alpha: true, powerPreference: "high-performance" })
   } catch {
     return null
   }
+  const canvas = renderer.domElement
+  canvas.className = "absolute inset-0 h-full w-full"
+  host.replaceChildren(canvas)
   renderer.setPixelRatio(dpr)
   renderer.setClearColor(0x000000, 0)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -718,6 +743,17 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
 
   const stopScrollFallback = scrollKinematics.startWindowFallback()
 
+  const pilotEngine = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile })
+  let starSystem: StarSystem | null = null
+  let experienceMode: ExperienceMode = "steady"
+  let pilotVis = 0
+  let propsFade = 1
+  let exitBlend = 0
+  const exitFromPos = new THREE.Vector3()
+  const exitFromQuat = new THREE.Quaternion()
+  let lastLockCandidate: string | null = null
+  let blackHoleFired = false
+
   const pointer = { tx: 0, ty: 0 }
   const motionState = { arrive: reduce ? 1 : 0, warp: 0, bloom: 0 }
   let arriveAnim: ReturnType<typeof animate> | null = null
@@ -757,28 +793,109 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       }
     }
 
+    const inPilot = experienceMode === "pilot" && !reduce
     const kin = scrollKinematics.sample(reduce ? 0 : dt)
     const teleported = kin.teleportCount !== lastTeleport
     if (teleported) lastTeleport = kin.teleportCount
 
     const targetU = mapScrollToFlightU(window.scrollY, anchors.read())
     const h = Math.max(1, window.innerHeight)
-    const dim = 1 - Math.min(1, Math.max(0, (window.scrollY - h * 0.3) / (h * 0.7))) * 0.44
+    const dim = inPilot ? 1 : 1 - Math.min(1, Math.max(0, (window.scrollY - h * 0.3) / (h * 0.7))) * 0.44
     const e = motionState.arrive
 
-    const camState = composer.update(camera, {
-      dt: reduce ? 0 : dt,
-      time,
-      targetU,
-      arrive: e,
-      warp,
-      speed: kin.speed,
-      direction: kin.direction,
-      pointerX: pointer.tx,
-      pointerY: pointer.ty,
-      aspect: camera.aspect,
-      teleported,
-    })
+    let camRoll = 0
+    let camSpeed = 0
+    let camDir = 1
+    let camU = targetU
+
+    if (inPilot) {
+      pilotVis = Math.min(1, pilotVis + dt * 2.4)
+      propsFade = Math.max(0, propsFade - dt * 3.5)
+      const snap = pilotEngine.update(camera, dt, camera.aspect)
+      camRoll = (snap.rollDeg * Math.PI) / 180
+      camSpeed = snap.speedNorm
+      camDir = 1
+      camU = 0.45
+
+      if (starSystem) starSystem.update(camera, time, dt, pilotVis)
+      galaxyBus.pilot.emitHud(snap)
+
+      if (snap.lockCandidateId && snap.lockCandidateId !== lastLockCandidate && snap.subMode !== "orbit") {
+        soundEngine.playPilotTargetLock()
+      }
+      lastLockCandidate = snap.lockCandidateId
+
+      soundEngine.setPilotAudio({
+        speed: snap.speedNorm,
+        boosting: snap.boosting,
+        warping: snap.warping,
+        nearestPlanetIndex: snap.nearestPlanetIndex,
+        planetProx: snap.nearestPlanetProx,
+        planetPan: snap.nearestPlanetPan,
+        inspecting: snap.subMode === "orbit",
+        blackHolePull: snap.blackHolePull,
+      })
+
+      if (snap.blackHoleCaptured && !blackHoleFired) {
+        blackHoleFired = true
+        galaxyBus.pilot.triggerPlunge()
+      }
+
+      // Dramatic bidirectional / hyperspace starlight dust stream driven by spacecraft speed + boost/warp
+      const pilotFlow = snap.speedUnits * (snap.warping ? 1.45 : snap.boosting ? 1.15 : 0.72) * dt
+      flown += pilotFlow
+      const targetStreak = 0.08 + snap.speedNorm * 2.6 + (snap.boosting ? 3.2 : 0) + (snap.warping ? 4.6 : 0)
+      streakSmooth += (targetStreak - streakSmooth) * Math.min(1, dt * 8)
+      dustMat.uniforms.uTravel.value = flown
+      dustMat.uniforms.uStreak.value = streakSmooth
+      dustMat.uniforms.uOpacity.value = (0.34 + snap.speedNorm * 0.46 + (snap.boosting || snap.warping ? 0.2 : 0)) * e
+    } else {
+      pilotVis = Math.max(0, pilotVis - dt * 3.2)
+      propsFade = Math.min(1, propsFade + dt * 2.8)
+      if (starSystem && pilotVis > 0) starSystem.update(camera, time, dt, pilotVis)
+      else if (starSystem) starSystem.root.visible = false
+
+      const camState = composer.update(camera, {
+        dt: reduce ? 0 : dt,
+        time,
+        targetU,
+        arrive: e,
+        warp,
+        speed: kin.speed,
+        direction: kin.direction,
+        pointerX: pointer.tx,
+        pointerY: pointer.ty,
+        aspect: camera.aspect,
+        teleported,
+        mode: "steady",
+      })
+      camRoll = camState.roll
+      camSpeed = camState.speed
+      camDir = camState.direction
+      camU = camState.u
+
+      if (exitBlend > 0 && !reduce) {
+        exitBlend = Math.max(0, exitBlend - dt / 0.55)
+        const k = exitBlend * exitBlend * (3 - 2 * exitBlend)
+        camera.position.lerp(exitFromPos, k)
+        camera.quaternion.slerp(exitFromQuat, k)
+      }
+
+      if (!reduce) {
+        if (teleported) {
+          streakSmooth = 0.02
+        } else {
+          const deltaTravel = THREE.MathUtils.clamp(kin.velocityPxPerSec * FLIGHT_VEL * dt, -1.6, 1.6) + warp * dt * 58
+          flown += deltaTravel
+          const flowSign = warp > 0.12 ? 1 : camDir < -0.15 ? -1 : 1
+          const targetStreak = (0.02 + Math.min(5.4, camSpeed * 1.05 + warp * 5.0)) * flowSign
+          streakSmooth += (targetStreak - streakSmooth) * Math.min(1, dt * 8)
+        }
+        dustMat.uniforms.uTravel.value = flown
+        dustMat.uniforms.uStreak.value = streakSmooth
+        dustMat.uniforms.uOpacity.value = (0.24 + 0.56 * Math.min(1, window.scrollY / (h * 0.55) + camSpeed * 0.35)) * e
+      }
+    }
 
     skyDomeMat.uniforms.uTime.value = time
     skyDomeMat.uniforms.uDim.value = dim * e
@@ -808,44 +925,31 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     gridMat.opacity = 0.06 * dim
     stars.rotation.y = time * 0.004
 
-    // Bidirectional star-dust optical flow synchronized with scroll velocity + warp
-    if (!reduce) {
-      if (teleported) {
-        streakSmooth = 0.02
-      } else {
-        const deltaTravel = THREE.MathUtils.clamp(kin.velocityPxPerSec * FLIGHT_VEL * dt, -1.6, 1.6) + warp * dt * 58
-        flown += deltaTravel
-        const flowSign = warp > 0.12 ? 1 : camState.direction < -0.15 ? -1 : 1
-        const targetStreak = (0.02 + Math.min(5.4, camState.speed * 2.15 + warp * 5.0)) * flowSign
-        streakSmooth += (targetStreak - streakSmooth) * Math.min(1, dt * 8)
-      }
-      dustMat.uniforms.uTravel.value = flown
-      dustMat.uniforms.uStreak.value = streakSmooth
-      dustMat.uniforms.uOpacity.value = (0.24 + 0.56 * Math.min(1, window.scrollY / (h * 0.55) + camState.speed * 0.35)) * e
-    }
-
-    corridor.update(time, reduce ? 0 : dt, dim, e, camState.u)
+    corridor.update(time, reduce ? 0 : dt, dim, e, camU, inPilot || pilotVis > 0.05 ? PILOT_RELAY_POS : undefined)
     props.update(reduce ? 0 : dt, e, {
-      roll: camState.roll,
-      speed: camState.speed,
-      direction: camState.direction,
+      roll: camRoll,
+      speed: camSpeed,
+      direction: camDir,
       fov: camera.fov,
       aspect: camera.aspect,
       near: camera.near,
       far: camera.far,
       teleported,
+      pilotFade: propsFade,
     })
 
     // Two-pass render: Pass 1 world space -> depth clear -> Pass 2 foreground EVA astronaut
     renderer.clear(true, true, false)
     renderer.render(worldScene, camera)
-    renderer.clearDepth()
-    renderer.render(props.scene, props.camera)
+    if (propsFade > 0.02) {
+      renderer.clearDepth()
+      renderer.render(props.scene, props.camera)
+    }
   }
 
   let paused = false
   const loop = (now: number) => {
-    if (paused) last = now
+    if (paused && experienceMode !== "pilot") last = now
     else render(now)
     raf = requestAnimationFrame(loop)
   }
@@ -857,35 +961,70 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
 
   let started = false
   let live = true
+  let contextLost = false
+  let lostTimer = 0
+
   const onVisibility = () => {
     cancelAnimationFrame(raf)
-    if (started && !document.hidden && !reduce) {
+    if (started && !contextLost && !document.hidden && !reduce) {
       last = performance.now()
       raf = requestAnimationFrame(loop)
     }
   }
   const onResize = () => {
     resize()
-    if (reduce && started) render(performance.now())
+    if (reduce && started && !contextLost) render(performance.now())
   }
-  const onScroll = () => reduce && started && render(performance.now())
+  const onScroll = () => reduce && started && !contextLost && render(performance.now())
+  const onLost = (e: Event) => {
+    e.preventDefault()
+    contextLost = true
+    cancelAnimationFrame(raf)
+    window.clearTimeout(lostTimer)
+    lostTimer = window.setTimeout(() => {
+      if (live && contextLost) onContextLost?.()
+    }, 1500)
+  }
+  const onRestored = () => {
+    contextLost = false
+    window.clearTimeout(lostTimer)
+    if (!live) return
+    resize()
+    render(performance.now())
+    if (started && !document.hidden && !reduce) {
+      last = performance.now()
+      raf = requestAnimationFrame(loop)
+    }
+  }
 
   resize()
   window.addEventListener("resize", onResize)
   window.addEventListener("scroll", onScroll, { passive: true })
   window.addEventListener("pointermove", onPointer, { passive: true })
   document.addEventListener("visibilitychange", onVisibility)
+  canvas.addEventListener("webglcontextlost", onLost)
+  canvas.addEventListener("webglcontextrestored", onRestored)
 
-  // Warm both Pass 1 & Pass 2 shaders off the main thread and finish nebula baking before starting
-  const ready = Promise.all([
+  // Warm both Pass 1 & Pass 2 shaders off the main thread, capped at 4.5s so a slow/flaky GPU driver
+  // can never stall the galaxy from starting its render loop
+  const warmup = Promise.all([
     renderer.compileAsync(worldScene, camera).catch(() => {}),
     renderer.compileAsync(props.scene, props.camera).catch(() => {}),
     corridor.ready,
+  ])
+  let readyTimer = 0
+  const ready = Promise.race([
+    warmup,
+    new Promise<void>((resolve) => {
+      readyTimer = window.setTimeout(resolve, 4500)
+    }),
   ]).then(() => {
-    if (!live) return
+    window.clearTimeout(readyTimer)
+    if (!live || contextLost) return
     started = true
-    if (reduce) render(performance.now())
-    else raf = requestAnimationFrame(loop)
+    last = performance.now()
+    render(last)
+    if (!reduce && !document.hidden) raf = requestAnimationFrame(loop)
   })
 
   return {
@@ -910,6 +1049,49 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       motionState.bloom = 0.85
       bloomAnim = animate(motionState, { bloom: 0, duration: 1650, ease: "outExpo" })
     },
+    setExperienceMode: (next) => {
+      if (next === experienceMode) return
+      experienceMode = next
+      if (next === "pilot" && !reduce) {
+        if (!starSystem) {
+          starSystem = createStarSystem(renderer, { mobile, reduce })
+          worldScene.add(starSystem.root)
+        }
+        blackHoleFired = false
+        lastLockCandidate = null
+        exitBlend = 0
+        pilotEngine.enter(camera)
+        // Brief warp ignition bloom when launching into Space Flight
+        bloomAnim?.cancel()
+        motionState.bloom = 0.55
+        bloomAnim = animate(motionState, { bloom: 0, duration: 950, ease: "outExpo" })
+      } else {
+        exitFromPos.copy(camera.position)
+        exitFromQuat.copy(camera.quaternion)
+        exitBlend = 1
+        blackHoleFired = false
+        lastLockCandidate = null
+        soundEngine.stopPilotAudio()
+      }
+    },
+    pilot: {
+      setInput: (partial) => pilotEngine.setInput(partial),
+      warpTo: (id) => {
+        const ok = pilotEngine.warpTo(id)
+        if (ok) soundEngine.playPilotBoostIgnite()
+        return ok
+      },
+      lockOrbit: (id) => {
+        const ok = pilotEngine.lockOrbit(id)
+        if (ok) soundEngine.playInspect(true)
+        return ok
+      },
+      breakOrbit: () => {
+        pilotEngine.breakOrbit()
+        soundEngine.playInspect(false)
+      },
+      resumeCruise: () => pilotEngine.resumeCruise(),
+    },
     setPaused: (p) => {
       paused = p
     },
@@ -931,6 +1113,8 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
     },
     dispose: () => {
       live = false
+      window.clearTimeout(readyTimer)
+      window.clearTimeout(lostTimer)
       cancelAnimationFrame(raf)
       arriveAnim?.cancel()
       warpAnim?.cancel()
@@ -938,6 +1122,8 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       stopScrollFallback()
       anchors.dispose()
       corridor.dispose()
+      starSystem?.dispose()
+      starSystem = null
       props.dispose()
       worldScene.environment = null
       env.dispose()
@@ -945,6 +1131,8 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       window.removeEventListener("scroll", onScroll)
       window.removeEventListener("pointermove", onPointer)
       document.removeEventListener("visibilitychange", onVisibility)
+      canvas.removeEventListener("webglcontextlost", onLost)
+      canvas.removeEventListener("webglcontextrestored", onRestored)
       worldScene.traverse((o) => {
         if (o.userData.sharedSuit) return
         const m = o as THREE.Mesh
@@ -958,6 +1146,7 @@ export function createGalaxy(canvas: HTMLCanvasElement, { reduce, mobile, onSuit
       })
       distantGeo.dispose()
       renderer.dispose()
+      canvas.remove()
     },
   }
 }

@@ -448,6 +448,7 @@ export function createStarSystem(
       for (const m of disposableMats) m.dispose()
       if (evaAstro) {
         evaAstro.root.traverse((o) => {
+          if (o.userData.sharedSuit) return
           const mesh = o as THREE.Mesh
           if (mesh.geometry) mesh.geometry.dispose()
           const mat = mesh.material as THREE.Material | THREE.Material[] | undefined

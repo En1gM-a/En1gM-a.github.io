@@ -16,6 +16,17 @@ export type VoyageAudioState = {
   dragVel?: number
 }
 
+export type PilotAudioState = {
+  speed: number
+  boosting: boolean
+  warping: boolean
+  nearestPlanetIndex: number
+  planetProx: number
+  planetPan: number
+  inspecting: boolean
+  blackHolePull: number
+}
+
 type ActiveVoice = {
   src: AudioBufferSourceNode
   gain: GainNode
@@ -86,6 +97,7 @@ class SpaceSoundEngine {
 
   private planetMasterGain: GainNode | null = null
   private planetChannels = new Map<number, PlanetChannel>()
+  private pilotActive = false
 
   private warpGain: GainNode | null = null
   private warpFilter: BiquadFilterNode | null = null
@@ -958,9 +970,9 @@ class SpaceSoundEngine {
     this.glideRunning = true
   }
 
-  /** Silky velocity-reactive interstellar flight rush while scrolling through space (yields cleanly inside Projects Voyage) */
+  /** Silky velocity-reactive interstellar flight rush while scrolling through space (yields cleanly inside Projects Voyage & Pilot Mode) */
   setScrollFlight(speed: number, direction: number): void {
-    if (!this.enabled || !this.online || !this.ctx || !this.glideGain || !this.glideFilter) return
+    if (this.pilotActive || !this.enabled || !this.online || !this.ctx || !this.glideGain || !this.glideFilter) return
     const now = this.ctx.currentTime
     const suppressed = performance.now() < this.suppressGlideUntil
     // Smoothly yield to warp-cruise inside the Projects 6-planet Voyage so they never double up
@@ -1078,6 +1090,87 @@ class SpaceSoundEngine {
         if (ch) ch.gain.gain.setTargetAtTime(0, now, 0.24)
       }
     }
+  }
+
+  /* ------------------------------------------------ Space Flight Pilot Spatial Audio */
+
+  playPilotTargetLock(): void {
+    if (!this.enabled || !this.online || !this.allowCooldown("pilot-lock", 800)) return
+    void this.playOneShot("planet-lock", { gainScale: 0.48, rate: 1.04 })
+  }
+
+  playPilotBoostIgnite(): void {
+    if (!this.enabled || !this.online || !this.allowCooldown("pilot-boost", 900)) return
+    void this.playOneShot("warp-jump", { gainScale: 0.58, rate: 1.06 })
+  }
+
+  setPilotAudio(state: PilotAudioState): void {
+    this.pilotActive = true
+    if (!this.enabled || !this.online || !this.ctx) return
+    const now = this.ctx.currentTime
+    this.preloadPlanets()
+
+    const spd = clamp(state.speed, 0, 1)
+    const warpAmt = clamp((state.boosting ? 0.72 : 0) + (state.warping ? 1.0 : 0) + spd * 0.35, 0, 1)
+
+    // Keep deep space bed alive with slight breathing room for nearby planet music
+    if (this.ambienceVoyageGain) {
+      const targetSpace = 1 - clamp(state.planetProx, 0, 1) * 0.45
+      this.ambienceVoyageGain.gain.setTargetAtTime(targetSpace, now, 0.35)
+    }
+
+    // Continuous thruster glide + high-energy warp rush
+    if (spd > 0.04) this.ensureGlideLoop()
+    if (this.glideGain && this.glideFilter) {
+      const g = Math.max(0.08, Math.pow(spd, 0.85)) * SOUNDS["space-glide"].gain * 0.85
+      this.glideGain.gain.setTargetAtTime(g, now, 0.14)
+      this.glideFilter.frequency.setTargetAtTime(320 + spd * 2200, now, 0.14)
+      this.glideLoop?.setRate(0.96 + spd * 0.16, now, 0.16)
+    }
+
+    if (warpAmt > 0.25) this.ensureWarpLoop()
+    if (this.warpGain && this.warpFilter) {
+      const wGain = warpAmt > 0.22 ? Math.pow((warpAmt - 0.22) / 0.78, 1.35) * SOUNDS["warp-cruise"].gain : 0
+      this.warpGain.gain.setTargetAtTime(wGain, now, wGain > this.warpGain.gain.value ? 0.1 : 0.24)
+      this.warpFilter.frequency.setTargetAtTime(360 + warpAmt * 2400, now, 0.14)
+      this.warpLoop?.setRate(0.95 + warpAmt * 0.22, now, 0.16)
+    }
+
+    // Real-time stereo-panned ambient harmonic theme for whichever project planet you approach
+    for (let i = 0; i < PLANET_SOUND_IDS.length; i++) {
+      const id = PLANET_SOUND_IDS[i]
+      const isNearest = i === state.nearestPlanetIndex
+      const prox = isNearest ? clamp(state.planetProx, 0, 1) : 0
+      const targetGain = prox * SOUNDS[id].gain * (state.inspecting && isNearest ? 1.2 : 1.0) * (1 - warpAmt * 0.32)
+      if (targetGain > 0.004) {
+        const ch = this.ensurePlanetChannel(i)
+        if (!ch) continue
+        ch.gain.gain.setTargetAtTime(targetGain, now, 0.24)
+        if (ch.panner) ch.panner.pan.setTargetAtTime(clamp(state.planetPan, -0.65, 0.65), now, 0.16)
+        ch.filter.frequency.setTargetAtTime(state.inspecting && isNearest ? 5400 : 2200 + prox * 1400, now, 0.24)
+      } else {
+        const ch = this.planetChannels.get(i)
+        if (ch) ch.gain.gain.setTargetAtTime(0, now, 0.24)
+      }
+    }
+
+    // Subtle gravitational tension pulse near the Black Hole event horizon
+    if (state.blackHolePull > 0.42 && this.allowCooldown("pilot-bh-pull", 1800)) {
+      void this.playOneShot("blackhole-pinch", {
+        gainScale: 0.35 + state.blackHolePull * 0.45,
+        rate: 0.9 + state.blackHolePull * 0.15,
+      })
+    }
+  }
+
+  stopPilotAudio(): void {
+    this.pilotActive = false
+    if (!this.ctx) return
+    const now = this.ctx.currentTime
+    if (this.glideGain) this.glideGain.gain.setTargetAtTime(0, now, 0.22)
+    if (this.warpGain) this.warpGain.gain.setTargetAtTime(0, now, 0.22)
+    if (this.ambienceVoyageGain) this.ambienceVoyageGain.gain.setTargetAtTime(1, now, 0.35)
+    for (const ch of this.planetChannels.values()) ch.gain.gain.setTargetAtTime(0, now, 0.22)
   }
 
   /** Ensure clean disposal if ever needed (e.g., HMR) */
