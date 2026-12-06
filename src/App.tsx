@@ -183,7 +183,7 @@ export default function App() {
           className="gutter flex flex-col gap-3 border-t border-line bg-deep/40 py-7 font-mono text-xs text-dim backdrop-blur-md backdrop-saturate-150 sm:flex-row sm:items-center sm:justify-between"
         >
           <p>
-            © {new Date().getFullYear()} {profile.name} <span className="text-cyan">//</span> Transmission end
+            © {new Date().getFullYear()} {profile.name} <span className="text-faint">· Tool logos are trademarks of their owners</span>
           </p>
           <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center gap-1.5 transition-colors hover:text-ink">
             Back to orbit <ArrowUp width={14} height={14} />

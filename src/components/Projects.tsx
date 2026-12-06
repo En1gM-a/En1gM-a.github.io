@@ -13,7 +13,6 @@ import { animate, createScope, stagger } from "animejs"
 import { SectionHeading, reveal } from "./SectionHeading"
 import { ArrowUpRight, ChevronRight, GitHubIcon } from "./icons"
 import { ProjectPreview } from "./previews"
-import { useTilt } from "./fx/useTilt"
 import { galaxyBus } from "../three/bus"
 import { bootDone } from "../boot"
 import { soundEngine } from "../audio/engine"
@@ -106,21 +105,13 @@ function Fit({ children }: { children: ReactNode }) {
 function Preview({ project, live = true }: { project: Project; live?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const play = useInView(ref, { amount: 0.35 }) && live
-  const { bind, rotate, glare } = useTilt(8)
   return (
-    <div ref={ref} className="@container [perspective:1200px]" {...bind}>
-      <motion.div className="relative aspect-[16/10] w-full" style={{ ...rotate, transformStyle: "preserve-3d" }}>
+    <div ref={ref} className="@container">
+      <div className="relative aspect-[16/10] w-full transition-transform duration-300 ease-out hover:scale-[1.015]">
         <Fit>
           <ProjectPreview kind={project.preview} play={play} />
         </Fit>
-        <motion.div aria-hidden className="pointer-events-none absolute inset-0 rounded-xl" style={{ background: glare }} />
-        <span
-          className="label absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-void/90 px-3 py-1.5 text-[10px] whitespace-nowrap @max-[22rem]:px-2 @max-[22rem]:py-1 @max-[22rem]:text-[8px] @max-[22rem]:tracking-[0.16em] @max-[15rem]:-bottom-2 @max-[15rem]:px-2 @max-[15rem]:py-1 @max-[15rem]:text-[8px]"
-          style={{ transform: "translateZ(50px)" }}
-        >
-          {project.live ? "Live app preview" : "Recreated preview"}
-        </span>
-      </motion.div>
+      </div>
     </div>
   )
 }

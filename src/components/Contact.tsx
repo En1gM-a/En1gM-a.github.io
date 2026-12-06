@@ -22,9 +22,28 @@ export function Contact() {
   const [pings, setPings] = useState(0)
   const dioramaHost = useRef<HTMLDivElement>(null)
   const dioramaRef = useRef<OutpostDiorama | null>(null)
+  const [near, setNear] = useState(false)
   const reduce = useReducedMotion()
 
+  // Mount the Contact WebGL diorama lazily when scrolling near it so boot/intro keep full GPU headroom
   useEffect(() => {
+    const el = dioramaHost.current
+    if (!el || near) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true)
+          io.disconnect()
+        }
+      },
+      { rootMargin: "900px 0px" },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [near])
+
+  useEffect(() => {
+    if (!near) return
     let cancelled = false
     let mounted: OutpostDiorama | null = null
     import("../three/diorama")
@@ -45,9 +64,9 @@ export function Contact() {
       dioramaRef.current = null
       mounted?.dispose()
     }
-    // Mount once per reduced-motion preference; finish updates live without rebuilding WebGL
+    // Mount once per reduced-motion preference once near; finish updates live without rebuilding WebGL
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reduce])
+  }, [reduce, near])
 
   useEffect(() => {
     dioramaRef.current?.setFinish(finish)
@@ -78,10 +97,9 @@ export function Contact() {
       <div className="grid items-stretch gap-6 lg:grid-cols-12">
         <DepthLayer offset={12} className="flex lg:col-span-7">
           <motion.div {...reveal} className="panel panel-interactive brackets relative flex flex-1 flex-col justify-between overflow-hidden rounded-2xl">
-          <div className="border-b border-line px-6 py-4 font-mono text-[13px] text-dim sm:px-9">
-            <span className="text-cyan">$</span> ping karl --channel=secure
-            <br />
-            <span className="text-signal">&gt;</span> reply received · open to internships, freelance and full-time roles
+          <div className="flex items-center gap-2.5 border-b border-line px-6 py-4 text-[13px] text-dim sm:px-9">
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-signal" />
+            <span>Open to internships, freelance and full-time roles</span>
           </div>
 
           <div className="flex flex-1 flex-col justify-between p-6 sm:p-9">
@@ -173,6 +191,7 @@ export function Contact() {
             <p className="label flex items-center gap-2 text-[10px]">
               <span className="size-1.5 rounded-full bg-cyan" />
               Orbital Outpost
+              {pings > 0 && <span className="text-cyan tabular-nums">· TX #{String(pings).padStart(2, "0")}</span>}
             </p>
             <div role="group" aria-label="Diorama finish" className="flex items-center gap-1 rounded-full border border-line bg-void/70 p-0.5">
               {FINISHES.map((f) => (
@@ -218,11 +237,6 @@ export function Contact() {
                 Orbital Uplink Outpost · WebGL preview unavailable
               </div>
             )}
-          </div>
-
-          <div className="flex items-center justify-between border-t border-line px-5 py-3 font-mono text-[10px] tracking-[0.16em] text-dim uppercase">
-            <span>{reduce ? "Static diorama view" : "Tap outpost to transmit"}</span>
-            <span className="text-cyan tabular-nums">{pings > 0 ? `TX #${String(pings).padStart(2, "0")}` : "3D · LIVE"}</span>
           </div>
           </motion.div>
         </DepthLayer>

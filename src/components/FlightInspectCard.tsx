@@ -254,7 +254,11 @@ export function FlightInspectCard({
               onClick={onEnterSingularity}
               className="inline-flex h-10 items-center gap-2 rounded-full border border-violet/70 bg-gradient-to-r from-violet/35 to-cyan/25 px-5 font-mono text-[11px] font-semibold tracking-[0.16em] text-ink uppercase shadow-[0_0_24px_rgba(167,139,250,0.35)] transition-all hover:border-violet hover:brightness-110"
             >
-              ✦ Enter Singularity
+              <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0">
+                <circle cx="8" cy="8" r="3" stroke="#67e8f9" strokeWidth="1.4" />
+                <ellipse cx="8" cy="8" rx="6.5" ry="2.4" stroke="#a78bfa" strokeWidth="1.2" transform="rotate(-22 8 8)" />
+              </svg>
+              Enter Singularity
             </button>
           </div>
         </div>

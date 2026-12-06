@@ -430,10 +430,6 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
         />
       )}
 
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] h-1/3 bg-gradient-to-t from-void via-void/60 to-transparent"
-      />
       <ParticlePortrait src="/karl-grad.webp" active={settled} instant={skipped} />
 
       <motion.div
@@ -479,7 +475,7 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
                   <span className="font-light text-dim italic">Developer</span>
                 </p>
                 <p className="label mt-2">
-                  {profile.education} <span className="text-cyan">//</span> Systems online
+                  {profile.education} <span className="text-cyan">·</span> Open to opportunities
                 </p>
               </div>
 
@@ -504,9 +500,11 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
                       soundEngine.playUiConfirm()
                       galaxyBus.setExperienceMode("pilot")
                     }}
-                    className="flex h-11 items-center gap-2 rounded-full border border-violet/50 bg-violet/14 px-5 font-mono text-[11px] tracking-[0.14em] text-ink uppercase backdrop-blur-md transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/16 hover:shadow-[0_0_24px_rgba(103,232,249,0.22)]"
+                    className="group flex h-11 items-center gap-2 rounded-full border border-violet/50 bg-violet/14 px-5 font-mono text-[11px] tracking-[0.14em] text-ink uppercase backdrop-blur-md transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/16 hover:shadow-[0_0_24px_rgba(103,232,249,0.22)]"
                   >
-                    <span aria-hidden className="text-cyan">✦</span>
+                    <svg aria-hidden width="13" height="13" viewBox="0 0 16 16" fill="none" className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+                      <path d="M13.5 2.5L7.6 14L6.2 9.4L1.6 8L13.5 2.5Z" stroke="#67e8f9" strokeWidth="1.5" strokeLinejoin="round" />
+                    </svg>
                     Explore in 3D
                   </button>
                 )}
@@ -515,20 +513,6 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
           )}
         </motion.div>
       </motion.div>
-
-      <div
-        aria-hidden
-        data-hero-in
-        style={{ opacity: online ? undefined : 0 }}
-        className="label gutter absolute top-24 right-0 left-0 z-10 hidden justify-between md:flex"
-      >
-        <span>
-          Crew ID <span className="text-ink">KAB-0001</span>
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="size-1.5 rounded-full bg-signal" /> Uplink secure
-        </span>
-      </div>
     </section>
   )
 }

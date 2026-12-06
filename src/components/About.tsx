@@ -3,7 +3,6 @@ import { motion, useReducedMotion, useScroll, useTransform, type MotionValue } f
 import { SectionHeading, reveal } from "./SectionHeading"
 import { Counter } from "./fx/Counter"
 import { DepthLayer } from "./fx/DepthLayer"
-import { useTilt } from "./fx/useTilt"
 import { RotateIcon } from "./icons"
 import { profile, stats } from "../data/content"
 import { soundEngine } from "../audio/engine"
@@ -93,14 +92,13 @@ function MissionPatch() {
   )
 }
 
-/** Holographic crew ID: tilts toward the pointer, flips to show the mission patch */
+/** Interactive crew ID badge: crisp flip to reveal stats & mission patch (zero 3D pointer tilt) */
 function CrewCard() {
   const [flipped, setFlipped] = useState(false)
-  const { bind, rotate, glare } = useTilt(12)
 
   return (
     <div className="mx-auto w-full max-w-[380px] [perspective:1100px]">
-      <motion.div {...bind} style={{ ...rotate, transformStyle: "preserve-3d" }} className="relative">
+      <div className="relative transition-transform duration-300 hover:-translate-y-0.5">
         <motion.div
           className="relative aspect-[5/7] w-full"
           style={{ transformStyle: "preserve-3d" }}
@@ -149,7 +147,6 @@ function CrewCard() {
                 </div>
               </div>
             </div>
-            <motion.div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: glare }} />
           </div>
 
           {/* Back */}
@@ -169,7 +166,7 @@ function CrewCard() {
             </p>
           </div>
         </motion.div>
-      </motion.div>
+      </div>
 
       <button
         type="button"
@@ -216,8 +213,8 @@ export function About() {
                 </div>
               ))}
             </dl>
-            <p className="mt-7 font-mono text-sm text-faint">
-              <span className="text-cyan">&gt;</span> {profile.footnote}
+            <p className="mt-7 text-sm text-dim">
+              {profile.footnote}
             </p>
           </motion.div>
         </DepthLayer>

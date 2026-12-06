@@ -669,6 +669,12 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       />
     )
 
-  // In front of the intro film, which plays on behind the page as it arrives
-  return <canvas ref={ref} aria-hidden className="pointer-events-none absolute inset-0 z-[32] h-full w-full" />
+  // Soft bottom feather dissolves the asteroid portrait seamlessly into the galaxy with zero hard horizontal cutoff
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 z-[32] h-full w-full [mask-image:linear-gradient(to_bottom,black_84%,transparent_100%)]"
+    />
+  )
 }
