@@ -41,7 +41,7 @@ export let filmUrl = ""
 export let filmVideo: HTMLVideoElement | null = null
 
 /** Wait until a video element has decoded its first frame (or time out gracefully) */
-export function primeVideo(url: string, timeoutMs = 2500): Promise<HTMLVideoElement | null> {
+export function primeVideo(url: string, timeoutMs = 4500): Promise<HTMLVideoElement | null> {
   return new Promise((resolve) => {
     const v = document.createElement("video")
     v.src = url
@@ -49,19 +49,24 @@ export function primeVideo(url: string, timeoutMs = 2500): Promise<HTMLVideoElem
     v.playsInline = true
     v.preload = "auto"
     v.crossOrigin = "anonymous"
+    v.disableRemotePlayback = true
     let settled = false
     const done = (ok: boolean) => {
       if (settled) return
       settled = true
       window.clearTimeout(timer)
       v.removeEventListener("loadeddata", onData)
+      v.removeEventListener("canplay", onData)
       v.removeEventListener("error", onErr)
       resolve(ok ? v : null)
     }
-    const onData = () => done(true)
+    const onData = () => {
+      if (v.readyState >= 2 && v.videoWidth > 0) done(true)
+    }
     const onErr = () => done(false)
-    const timer = window.setTimeout(() => done(v.readyState >= 2), timeoutMs)
+    const timer = window.setTimeout(() => done(v.readyState >= 2 && v.videoWidth > 0), timeoutMs)
     v.addEventListener("loadeddata", onData)
+    v.addEventListener("canplay", onData)
     v.addEventListener("error", onErr)
     v.load()
   })
@@ -74,6 +79,7 @@ export const bootReady = new Promise<void>((r) => (resolveReady = r))
 let started = 0
 let finished = false
 let launched = false
+let dismissed = false
 let launch: BootLaunch | null = null
 let reducedMotion = false
 
@@ -92,6 +98,7 @@ export function afterFrames(n: number, fn: () => void) {
 }
 
 function dismissBoot(el: HTMLElement) {
+  dismissed = true
   el.classList.add("boot-out")
   resolveReady()
   window.setTimeout(() => {
@@ -148,9 +155,26 @@ function armLaunchGate(el: HTMLElement) {
     gate.setAttribute("aria-hidden", "true")
     launch?.setPreviewMode("idle")
 
-    // Must run synchronously inside the click/keydown call stack for Safari/iOS AudioContext unlock
+    // Must run synchronously inside the click/keydown call stack for Safari/iOS AudioContext & video autoplay unlock
     if (withAudio) soundEngine.enableFromGesture()
     else soundEngine.setEnabled(false)
+    if (!reducedMotion && filmVideo) {
+      const v = filmVideo
+      v.muted = true
+      try {
+        v.currentTime = 0
+      } catch {}
+      v.play()
+        .then(() => {
+          if (!dismissed) {
+            v.pause()
+            try {
+              v.currentTime = 0
+            } catch {}
+          }
+        })
+        .catch(() => {})
+    }
 
     if (reducedMotion) {
       if (withAudio) soundEngine.enterOnlineDirect()

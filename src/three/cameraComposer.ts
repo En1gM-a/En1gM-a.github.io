@@ -1,6 +1,8 @@
 import * as THREE from "three"
 import type { FlightCurves } from "./flightPath"
 
+export type FlightMode = "steady" | "cinematic"
+
 export type ComposerInput = {
   dt: number
   time: number
@@ -13,6 +15,7 @@ export type ComposerInput = {
   pointerY: number
   aspect: number
   teleported: boolean
+  mode?: FlightMode
 }
 
 export type ComposerState = {
@@ -38,8 +41,10 @@ export const CAMERA_LIMITS = {
   tremorThreshold: 0.42,
 } as const
 
-const YAW_RANGE = (3.6 * Math.PI) / 180
-const PITCH_RANGE = (2.0 * Math.PI) / 180
+const YAW_RANGE_CINEMATIC = (3.6 * Math.PI) / 180
+const PITCH_RANGE_CINEMATIC = (2.0 * Math.PI) / 180
+const YAW_RANGE_STEADY = (1.5 * Math.PI) / 180
+const PITCH_RANGE_STEADY = (0.85 * Math.PI) / 180
 const ORGANIC_YAW = (0.45 * Math.PI) / 180
 const ORGANIC_ROLL = 0.006 // ~0.34 deg
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
@@ -90,22 +95,25 @@ export function createCameraComposer(
     activeFov: number,
     enableOrbit: boolean,
     tremorAmp: number,
+    cinematic: boolean,
   ) => {
     const clampedU = Math.min(1, Math.max(0, nextU))
     curves.flightCurve.getPointAt(clampedU, camPos)
     curves.lookCurve.getPointAt(clampedU, camLook)
     curves.flightCurve.getPointAt(Math.min(1, clampedU + 0.05), lookAhead)
 
-    // Lead into the turn slightly more as flight speed climbs
-    const aheadWeight = (reduce ? 0.25 : 0.25 + 0.15 * smoothSpeed) * (1 - clampedU * 0.25)
+    // In steady mode keep framing ultra-calm; in cinematic mode lead further into turns at speed
+    const aheadWeight = (reduce || !cinematic ? 0.2 : 0.25 + 0.15 * smoothSpeed) * (1 - clampedU * 0.25)
     camLook.lerp(lookAhead, aheadWeight)
 
     camPos.lerpVectors(curves.away, camPos, arrive)
     camLook.lerpVectors(curves.awayLook, camLook, arrive)
 
-    // Pivot-around-target 3D mouse look + gentle organic yaw drift (desktop fine pointer)
-    const yawAngle = (enableOrbit ? -px * YAW_RANGE : 0) + (reduce ? 0 : Math.sin(time * 0.31) * ORGANIC_YAW * arrive)
-    const pitchAngle = enableOrbit ? py * PITCH_RANGE : 0
+    // Pivot-around-target 3D mouse look (restrained in steady recruiter mode, expansive in cinematic)
+    const yawRange = cinematic ? YAW_RANGE_CINEMATIC : YAW_RANGE_STEADY
+    const pitchRange = cinematic ? PITCH_RANGE_CINEMATIC : PITCH_RANGE_STEADY
+    const yawAngle = (enableOrbit ? -px * yawRange : 0) + (!reduce && cinematic ? Math.sin(time * 0.31) * ORGANIC_YAW * arrive : 0)
+    const pitchAngle = enableOrbit ? py * pitchRange : 0
     if (Math.abs(yawAngle) > 1e-6 || Math.abs(pitchAngle) > 1e-6) {
       offset.subVectors(camPos, camLook)
       if (Math.abs(yawAngle) > 1e-6) {
@@ -162,11 +170,12 @@ export function createCameraComposer(
       px = 0
       py = 0
       fov = aspect < 1 ? 70 : 55
-      applyPose(camera, u, arrive, aspect, 0, 0, fov, false, 0)
+      applyPose(camera, u, arrive, aspect, 0, 0, fov, false, 0, false)
       return { u, roll: 0, speed: 0, direction: 0, fov }
     },
     update: (camera, input) => {
       const { dt, time, targetU, arrive, warp, speed, direction, pointerX, pointerY, aspect, teleported } = input
+      const cinematic = input.mode === "cinematic"
       const baseFov = aspect < 1 ? 70 : 55
 
       if (reduce) {
@@ -175,7 +184,7 @@ export function createCameraComposer(
         smoothSpeed = 0
         smoothDir = 0
         fov = baseFov
-        applyPose(camera, u, arrive, aspect, 0, 0, fov, false, 0)
+        applyPose(camera, u, arrive, aspect, 0, 0, fov, false, 0, false)
         return { u, roll: 0, speed: 0, direction: 0, fov }
       }
 
@@ -185,12 +194,12 @@ export function createCameraComposer(
         smoothSpeed = 0
         smoothDir = 0
         fov = baseFov
-        applyPose(camera, u, arrive, aspect, time, 0, fov, !coarsePointer, 0)
+        applyPose(camera, u, arrive, aspect, time, 0, fov, !coarsePointer, 0, cinematic)
         return { u, roll: 0, speed: 0, direction: 0, fov }
       }
 
       const stepDt = Math.min(0.05, Math.max(0, dt))
-      u += (Math.min(1, Math.max(0, targetU)) - u) * Math.min(1, stepDt * 10)
+      u += (Math.min(1, Math.max(0, targetU)) - u) * Math.min(1, stepDt * (cinematic ? 10 : 7))
       smoothSpeed += (Math.min(1, Math.max(0, speed)) - smoothSpeed) * Math.min(1, stepDt * 8)
       smoothDir += (direction - smoothDir) * Math.min(1, stepDt * 8)
 
@@ -202,37 +211,43 @@ export function createCameraComposer(
         py = 0
       }
 
-      // Estimate signed horizontal spline curvature for physical aircraft-style banking into turns;
-      // levels cleanly back to a flat horizon when resting so reading never feels tilted
-      const uPrev = Math.max(0, u - 0.018)
-      const uNext = Math.min(1, u + 0.018)
-      curves.flightCurve.getTangentAt(uPrev, tPrev)
-      curves.flightCurve.getTangentAt(uNext, tNext)
-      dT.subVectors(tNext, tPrev)
+      if (cinematic) {
+        // Curvature-driven aircraft banking into turns; levels back to flat when resting
+        const uPrev = Math.max(0, u - 0.018)
+        const uNext = Math.min(1, u + 0.018)
+        curves.flightCurve.getTangentAt(uPrev, tPrev)
+        curves.flightCurve.getTangentAt(uNext, tNext)
+        dT.subVectors(tNext, tPrev)
 
-      curves.flightCurve.getPointAt(u, camPos)
-      curves.lookCurve.getPointAt(u, camLook)
-      forward.subVectors(camLook, camPos).normalize()
-      right.crossVectors(forward, WORLD_UP)
-      if (right.lengthSq() > 1e-6) right.normalize()
-      else right.set(1, 0, 0)
+        curves.flightCurve.getPointAt(u, camPos)
+        curves.lookCurve.getPointAt(u, camLook)
+        forward.subVectors(camLook, camPos).normalize()
+        right.crossVectors(forward, WORLD_UP)
+        if (right.lengthSq() > 1e-6) right.normalize()
+        else right.set(1, 0, 0)
 
-      const kappa = dT.dot(right) / Math.max(0.01, uNext - uPrev)
-      const speedGate = smoothstep(0.02, 0.22, smoothSpeed)
-      const maxBank = mobile ? CAMERA_LIMITS.mobileMaxBankRad : CAMERA_LIMITS.desktopMaxBankRad
-      const bankTarget = -kappa * 0.18 * speedGate * smoothDir * arrive
-      const organicRoll = Math.sin(time * 0.42) * ORGANIC_ROLL * arrive
-      const totalRollTarget = THREE.MathUtils.clamp(bankTarget + organicRoll, -maxBank, maxBank)
-      roll = THREE.MathUtils.clamp(roll + (totalRollTarget - roll) * Math.min(1, stepDt * 4.5), -maxBank, maxBank)
+        const kappa = dT.dot(right) / Math.max(0.01, uNext - uPrev)
+        const speedGate = smoothstep(0.02, 0.22, smoothSpeed)
+        const maxBank = mobile ? CAMERA_LIMITS.mobileMaxBankRad : CAMERA_LIMITS.desktopMaxBankRad
+        const bankTarget = -kappa * 0.18 * speedGate * smoothDir * arrive
+        const organicRoll = Math.sin(time * 0.42) * ORGANIC_ROLL * arrive
+        const totalRollTarget = THREE.MathUtils.clamp(bankTarget + organicRoll, -maxBank, maxBank)
+        roll = THREE.MathUtils.clamp(roll + (totalRollTarget - roll) * Math.min(1, stepDt * 4.5), -maxBank, maxBank)
+      } else {
+        // Steady gimbal mode (recruiter default): smoothly level any prior roll to exact 0
+        roll *= Math.max(0, 1 - Math.min(1, stepDt * 8))
+        if (Math.abs(roll) < 1e-4) roll = 0
+      }
 
-      const maxFovPush = mobile ? CAMERA_LIMITS.mobileMaxFovPush : CAMERA_LIMITS.desktopMaxFovPush
+      const maxFovPush = cinematic ? (mobile ? CAMERA_LIMITS.mobileMaxFovPush : CAMERA_LIMITS.desktopMaxFovPush) : 0
       const targetFov = baseFov + smoothSpeed * maxFovPush * arrive + warp * CAMERA_LIMITS.warpFovPush
       fov += (targetFov - fov) * Math.min(1, stepDt * 6)
+      if (!cinematic && warp < 1e-4 && Math.abs(fov - baseFov) < 1e-3) fov = baseFov
 
-      const tremorSpeed = smoothstep(CAMERA_LIMITS.tremorThreshold, 1, smoothSpeed)
+      const tremorSpeed = cinematic ? smoothstep(CAMERA_LIMITS.tremorThreshold, 1, smoothSpeed) : 0
       const tremorAmp = Math.min(1, tremorSpeed + warp * 0.8) * CAMERA_LIMITS.maxTremor * arrive
 
-      applyPose(camera, u, arrive, aspect, time, roll, fov, !coarsePointer, tremorAmp)
+      applyPose(camera, u, arrive, aspect, time, roll, fov, !coarsePointer, tremorAmp, cinematic)
       return { u, roll, speed: smoothSpeed, direction: smoothDir, fov }
     },
   }

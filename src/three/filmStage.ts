@@ -173,7 +173,11 @@ void main() {
     vec3 rimCol = mix(vec3(0.404, 0.910, 0.976), vec3(0.655, 0.545, 0.980), 0.5 + 0.5 * sin(atan(ap.y, ap.x) * 2.0 + uTime * 2.0));
 
     // Fine cinema grain unifies the video texture with the live Three.js galaxy behind it
-    col = mix(${VOID}, col, smoothstep(0.0, 0.08, uReady));
+    // Stay transparent until Frame 0 is actually uploaded so a slow/stalled decoder never paints a black wall
+    if (uReady < 0.5) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
     col += dither * 1.6;
     float outAlpha = clamp(max(alpha, rim * 0.42 * uOpacity), 0.0, 1.0);
     vec3 premul = col * alpha + rimCol * rim * 0.48 * uOpacity;
@@ -326,7 +330,7 @@ export function mountFilmStage(
   container: HTMLElement,
   src: string,
   kind: FilmKind,
-  opts?: { reduce?: boolean; initial?: Partial<FilmParams>; video?: HTMLVideoElement | null },
+  opts?: { reduce?: boolean; initial?: Partial<FilmParams>; video?: HTMLVideoElement | null; onFail?: () => void },
 ): FilmStage | null {
   const reduce = !!opts?.reduce
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -349,6 +353,16 @@ export function mountFilmStage(
 
   const sharedVideo = opts?.video ?? null
   const video = sharedVideo ?? document.createElement("video")
+  video.muted = true
+  video.playsInline = true
+  video.disableRemotePlayback = true
+  // Keep video mounted inside the live DOM (1px, near-zero opacity) so Chromium/Safari never
+  // throttle hardware decoding or stall VideoTexture's requestVideoFrameCallback
+  video.setAttribute("aria-hidden", "true")
+  video.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.001;pointer-events:none;z-index:-1;"
+  const prevParent = video.parentNode
+  if (!video.isConnected) container.appendChild(video)
+
   if (sharedVideo) {
     video.pause()
     video.playbackRate = 1
@@ -357,10 +371,9 @@ export function mountFilmStage(
     } catch {}
   } else {
     video.src = src
-    video.muted = true
-    video.playsInline = true
     video.preload = "auto"
     video.crossOrigin = "anonymous"
+    video.load()
   }
 
   const videoTex = new THREE.VideoTexture(video)
@@ -513,20 +526,57 @@ export function mountFilmStage(
     pointer.ty = -(e.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2
   }
 
+  let disposed = false
+  let failed = false
+  const failStage = () => {
+    if (failed || disposed) return
+    failed = true
+    opts?.onFail?.()
+  }
+
+  const tryPlay = () => {
+    if (reduce || disposed || failed || video.ended) return
+    if (video.paused) video.play().catch(() => {})
+  }
+
+  let uploadedFirst = false
   const onMeta = () => {
     if (video.videoWidth && video.videoHeight) {
       quadUniforms.uVidRes.value.set(video.videoWidth, video.videoHeight)
     }
   }
   const onData = () => {
-    quadUniforms.uReady.value = 1
+    onMeta()
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      quadUniforms.uReady.value = 1
+      videoTex.needsUpdate = true
+      uploadedFirst = true
+      tryPlay()
+    }
+  }
+  const onErr = () => failStage()
+  const onContextLost = (e: Event) => {
+    e.preventDefault()
+    failStage()
   }
   video.addEventListener("loadedmetadata", onMeta)
   video.addEventListener("loadeddata", onData)
-  if (video.readyState >= 2) {
-    onMeta()
+  video.addEventListener("canplay", onData)
+  video.addEventListener("playing", onData)
+  video.addEventListener("error", onErr)
+  renderer.domElement.addEventListener("webglcontextlost", onContextLost)
+  if (video.readyState >= 2 && video.videoWidth > 0) {
     onData()
   }
+
+  const decodeGuard =
+    kind === "intro" && !reduce
+      ? window.setTimeout(() => {
+          if (!disposed && (video.readyState < 2 || video.videoWidth === 0 || (video.paused && video.currentTime === 0))) {
+            failStage()
+          }
+        }, 1800)
+      : 0
 
   const resize = () => {
     const w = Math.max(1, container.clientWidth)
@@ -543,7 +593,6 @@ export function mountFilmStage(
 
   let elapsed = 0
   let last = performance.now()
-  let disposed = false
   let hidden = document.hidden
 
   const drawFrame = (now: number) => {
@@ -556,7 +605,17 @@ export function mountFilmStage(
       pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 4)
     }
 
-    if (video.readyState >= 2) quadUniforms.uReady.value = 1
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      if (quadUniforms.uVidRes.value.x !== video.videoWidth || quadUniforms.uVidRes.value.y !== video.videoHeight) {
+        quadUniforms.uVidRes.value.set(video.videoWidth, video.videoHeight)
+      }
+      quadUniforms.uReady.value = 1
+      // Explicitly refresh VideoTexture while playing (or on first frame) so a missed rVFC never freezes black
+      if (!video.paused || !uploadedFirst) {
+        videoTex.needsUpdate = true
+        uploadedFirst = true
+      }
+    }
     quadUniforms.uTime.value = elapsed
     quadUniforms.uPointer.value.set(pointer.x, pointer.y)
     quadUniforms.uOpacity.value = params.opacity
@@ -590,13 +649,16 @@ export function mountFilmStage(
 
   const onVisibility = () => {
     hidden = document.hidden
-    if (!hidden) last = performance.now()
+    if (!hidden) {
+      last = performance.now()
+      tryPlay()
+    }
   }
 
   if (!reduce) {
     window.addEventListener("pointermove", onPointer, { passive: true })
     document.addEventListener("visibilitychange", onVisibility)
-    video.play().catch(() => {})
+    tryPlay()
     renderer.setAnimationLoop(drawFrame)
   } else {
     drawFrame(performance.now())
@@ -607,19 +669,26 @@ export function mountFilmStage(
     video,
     dispose: () => {
       disposed = true
+      window.clearTimeout(decodeGuard)
       renderer.setAnimationLoop(null)
       observer.disconnect()
       window.removeEventListener("pointermove", onPointer)
       document.removeEventListener("visibilitychange", onVisibility)
       video.removeEventListener("loadedmetadata", onMeta)
       video.removeEventListener("loadeddata", onData)
+      video.removeEventListener("canplay", onData)
+      video.removeEventListener("playing", onData)
+      video.removeEventListener("error", onErr)
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost)
       video.pause()
       video.playbackRate = 1
       if (sharedVideo) {
+        if (!prevParent && video.parentNode === container) video.remove()
         try {
           video.currentTime = 0
         } catch {}
       } else {
+        video.remove()
         video.removeAttribute("src")
         video.load()
       }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import { bootReady } from "../boot"
 import { soundEngine } from "../audio/engine"
+import { galaxyBus } from "../three/bus"
 
 /**
  * Intro timeline, the Big Bang after NASA's visualisation of it:
@@ -35,6 +36,9 @@ export function useIntro() {
 
   const schedule = useCallback(() => {
     timers.current.forEach(clearTimeout)
+    // Guarantee the galaxy backdrop starts un-paused and at full visibility whenever the intro plays
+    galaxyBus.dim.set(1)
+    galaxyBus.pause(false)
     setStage(STAGE.spark)
     timers.current = TIMELINE.map(([s, at]) => window.setTimeout(() => setStage(s), at))
   }, [])
@@ -50,6 +54,8 @@ export function useIntro() {
   const skip = useCallback(() => {
     timers.current.forEach(clearTimeout)
     timers.current = []
+    galaxyBus.dim.set(1)
+    galaxyBus.pause(false)
     soundEngine.skipIntro()
     // Before the decrypt there is no word on screen to fly into place, so fade it in instead
     if (stageRef.current < STAGE.decrypt) setSkipped(true)
