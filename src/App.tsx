@@ -1,5 +1,5 @@
-import { useEffect, useState, type MouseEvent } from "react"
-import { MotionConfig, motion, useReducedMotion, useScroll, useSpring } from "motion/react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react"
+import { AnimatePresence, MotionConfig, motion, useReducedMotion, useScroll, useSpring } from "motion/react"
 import { GalaxyBackground } from "./components/GalaxyBackground"
 import { Nav } from "./components/Nav"
 import { Reticle } from "./components/fx/Reticle"
@@ -10,6 +10,7 @@ import { Skills } from "./components/Skills"
 import { Projects } from "./components/Projects"
 import { Contact } from "./components/Contact"
 import { BlackHole } from "./components/BlackHole"
+import { FlightHud } from "./components/FlightHud"
 import { ArrowUp } from "./components/icons"
 import { preloadHoleFilm } from "./components/hole"
 import { soundEngine } from "./audio/engine"
@@ -17,7 +18,9 @@ import { startScrollFlight } from "./audio/scrollFlight"
 import { WarpJump } from "./components/WarpJump"
 import { STAGE, useIntro } from "./hooks/useIntro"
 import { profile } from "./data/content"
-import { startSmoothScroll } from "./smoothScroll"
+import { holdScroll, snapSmoothScroll, startSmoothScroll } from "./smoothScroll"
+import { notifyTeleport } from "./scrollKinematics"
+import { galaxyBus } from "./three/bus"
 
 function ScrollProgress() {
   const { scrollYProgress } = useScroll()
@@ -36,10 +39,76 @@ export default function App() {
   const online = stage >= STAGE.done
   const reduce = useReducedMotion()
   const [falling, setFalling] = useState(false)
+  const experienceMode = useSyncExternalStore(
+    galaxyBus.subscribeExperienceMode,
+    galaxyBus.getExperienceMode,
+    galaxyBus.getExperienceMode,
+  )
+  const inPilot = experienceMode === "pilot" && !reduce
+  const savedScrollRef = useRef(0)
+  const pendingJumpRef = useRef<string | null>(null)
+  const wasPilotRef = useRef(false)
+
   // Smooth (inertial) wheel scrolling, except with reduced motion
   useEffect(() => (reduce ? undefined : startSmoothScroll()), [reduce])
   // Velocity-reactive cosmic drift audio while scrolling through space
-  useEffect(() => (online ? startScrollFlight() : undefined), [online])
+  useEffect(() => (online && !inPilot ? startScrollFlight() : undefined), [online, inPilot])
+
+  // Lock page scroll, un-dim/un-pause the shared galaxy (even if entered mid-Voyage), and restore cleanly on exit
+  useEffect(() => {
+    if (inPilot) {
+      wasPilotRef.current = true
+      savedScrollRef.current = window.scrollY
+      holdScroll(true)
+      document.documentElement.style.overflow = "hidden"
+      galaxyBus.dim.set(1)
+      galaxyBus.pause(false)
+      preloadHoleFilm()
+      soundEngine.preloadBlackHole()
+      return
+    }
+    if (!wasPilotRef.current) return
+    wasPilotRef.current = false
+    document.documentElement.style.overflow = ""
+    holdScroll(false)
+
+    const targetSection = pendingJumpRef.current
+    pendingJumpRef.current = null
+    if (targetSection) {
+      const el = document.getElementById(targetSection)
+      const y = el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY) : savedScrollRef.current
+      notifyTeleport()
+      window.scrollTo({ top: y, behavior: "instant" })
+      snapSmoothScroll(y)
+    } else if (!falling) {
+      const y = savedScrollRef.current
+      notifyTeleport()
+      window.scrollTo({ top: y, behavior: "instant" })
+      snapSmoothScroll(y)
+    }
+  }, [inPilot, falling])
+
+  const exitFlight = useCallback(() => {
+    pendingJumpRef.current = null
+    galaxyBus.setExperienceMode("steady")
+  }, [])
+
+  const jumpToSection = useCallback((sectionId: string) => {
+    pendingJumpRef.current = sectionId
+    galaxyBus.setExperienceMode("steady")
+  }, [])
+
+  // Flying into the outer-rim Black Hole Anomaly (or clicking Enter Singularity) triggers the relativistic plunge
+  useEffect(() => {
+    return galaxyBus.pilot.subscribeBlackHole(() => {
+      if (reduce) return
+      pendingJumpRef.current = null
+      galaxyBus.setExperienceMode("steady")
+      document.documentElement.style.overflow = ""
+      holdScroll(false)
+      setFalling(true)
+    })
+  }, [reduce])
 
   // "Back to orbit": a black hole takes the page and the Big Bang replays from its singularity (a plain jump with reduced motion)
   const backToOrbit = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -49,6 +118,7 @@ export default function App() {
   }
   const restart = () => {
     window.scrollTo({ top: 0, behavior: "instant" })
+    snapSmoothScroll(0)
     replay()
   }
 
@@ -63,43 +133,53 @@ export default function App() {
         data-backdrop
         className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_60%_40%_at_85%_10%,rgb(167_139_250/0.10),transparent_70%),radial-gradient(ellipse_50%_40%_at_5%_90%,rgb(103_232_249/0.07),transparent_70%)]"
       />
-      {online && <ScrollProgress />}
-      {online && <Reticle />}
-      {online && <Shockwave />}
-      <Nav visible={online} />
+      {online && !inPilot && <ScrollProgress />}
+      {online && !inPilot && <Reticle />}
+      {online && !inPilot && <Shockwave />}
+      <Nav visible={online && !inPilot} />
 
-      <main id="main">
-        <Hero stage={stage} run={run} skipped={skipped} onSkip={skip} />
-        <div inert={!online}>
-          <About />
-          <Skills />
-          <Projects />
-          <Contact />
-        </div>
-      </main>
-
-      {/* The film & audio behind "Back to orbit" load as the footer comes near, so only visitors who get this far fetch them */}
-      <motion.footer
-        onViewportEnter={
-          reduce
-            ? undefined
-            : () => {
-                preloadHoleFilm()
-                soundEngine.preloadBlackHole()
-              }
-        }
-        viewport={{ once: true, margin: "3000px" }}
-        className="gutter flex flex-col gap-3 border-t border-line bg-deep/40 py-7 font-mono text-xs text-dim backdrop-blur-md backdrop-saturate-150 sm:flex-row sm:items-center sm:justify-between"
+      <div
+        inert={inPilot}
+        className={`transition-opacity duration-300 ${inPilot ? "pointer-events-none opacity-0" : "opacity-100"}`}
       >
-        <p>
-          © {new Date().getFullYear()} {profile.name} <span className="text-cyan">//</span> Transmission end
-        </p>
-        <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center gap-1.5 transition-colors hover:text-ink">
-          Back to orbit <ArrowUp width={14} height={14} />
-        </a>
-      </motion.footer>
+        <main id="main">
+          <Hero stage={stage} run={run} skipped={skipped} onSkip={skip} />
+          <div inert={!online}>
+            <About />
+            <Skills />
+            <Projects />
+            <Contact />
+          </div>
+        </main>
+
+        {/* The film & audio behind "Back to orbit" load as the footer comes near, so only visitors who get this far fetch them */}
+        <motion.footer
+          onViewportEnter={
+            reduce
+              ? undefined
+              : () => {
+                  preloadHoleFilm()
+                  soundEngine.preloadBlackHole()
+                }
+          }
+          viewport={{ once: true, margin: "3000px" }}
+          className="gutter flex flex-col gap-3 border-t border-line bg-deep/40 py-7 font-mono text-xs text-dim backdrop-blur-md backdrop-saturate-150 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>
+            © {new Date().getFullYear()} {profile.name} <span className="text-cyan">//</span> Transmission end
+          </p>
+          <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center gap-1.5 transition-colors hover:text-ink">
+            Back to orbit <ArrowUp width={14} height={14} />
+          </a>
+        </motion.footer>
+      </div>
+
+      <AnimatePresence>
+        {inPilot && <FlightHud onExit={exitFlight} onJumpSection={jumpToSection} />}
+      </AnimatePresence>
+
       {falling && <BlackHole onBlackout={restart} onDone={() => setFalling(false)} />}
-      <WarpJump />
+      {!inPilot && <WarpJump />}
     </MotionConfig>
   )
 }

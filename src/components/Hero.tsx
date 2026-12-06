@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from "motion/react"
 import { animate, createScope, createTimeline, stagger } from "animejs"
 import { BigBang } from "./BigBang"
@@ -12,6 +12,7 @@ import { useScramble } from "../hooks/useScramble"
 import { mountFilmStage, type FilmStage } from "../three/filmStage"
 import { profile } from "../data/content"
 import { soundEngine } from "../audio/engine"
+import { galaxyBus } from "../three/bus"
 
 const NAME = "KARL'S"
 const WORD = "PORTFOLIO"
@@ -67,13 +68,11 @@ function formatTemp(logK: number) {
   return `${k.toFixed(1)} K`
 }
 
-function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
+function IntroStage({ stage, hasFilm, onSkip }: { stage: number; hasFilm: boolean; onSkip: () => void }) {
   const banged = stage >= STAGE.bang
   const rootRef = useRef<HTMLDivElement>(null)
   // Where the first stars will ignite: the shader clears the fog there, the particles light the stars
   const [clumps] = useState(() => makeClumps(window.innerWidth, window.innerHeight))
-  // Taken once: a film that finished loading mid-intro would otherwise cut in at the next stage
-  const [film] = useState(() => filmUrl)
   const name = useScramble("", NAME, stage >= STAGE.letters, NAME_IN)
   const clockRef = useRef<HTMLSpanElement>(null)
   const heatRef = useRef<HTMLSpanElement>(null)
@@ -131,8 +130,8 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
       // Fades away smoothly as the shockwave portal parts into the hero
       exit={{ opacity: 0, y: 10, transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] } }}
     >
-      {/* Drawn live if the film could not load (the film plays in its own Three.js cinema stage, IntroFilm) */}
-      {!film && (
+      {/* Drawn live if the film could not load or stalled (the film plays in its own Three.js cinema stage, IntroFilm) */}
+      {!hasFilm && (
         <>
           <Plasma bang={banged} clumps={clumps} />
           <BigBang bang={banged} clumps={clumps} />
@@ -147,7 +146,7 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
       />
 
       {/* The singularity: a violet point of light gathering calmly, then blooming into the glow that fills everything (the film has its own) */}
-      {!film && (
+      {!hasFilm && (
         <motion.span
           aria-hidden
           className="absolute top-1/2 left-1/2 -mt-[5px] -ml-[5px] size-[10px] rounded-full bg-white shadow-[0_0_12px_4px_rgba(214,196,255,0.9),0_0_48px_16px_rgba(150,110,255,0.45),0_0_110px_36px_rgba(110,70,220,0.25)]"
@@ -216,14 +215,27 @@ function IntroStage({ stage, onSkip }: { stage: number; onSkip: () => void }) {
  * and choreographed with anime.js v4. At STAGE.settle a radial shockwave portal tears open from
  * the center to hand off directly into the 3D GalaxyBackground and ParticlePortrait.
  */
-function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean; onDone: () => void }) {
-  const [film] = useState(() => filmUrl)
+function IntroFilm({
+  film,
+  stage,
+  skipped,
+  onDone,
+  onFail,
+}: {
+  film: string
+  stage: number
+  skipped: boolean
+  onDone: () => void
+  onFail: () => void
+}) {
   const reduce = useReducedMotion()
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<FilmStage | null>(null)
   const scopeRef = useRef<ReturnType<typeof createScope> | null>(null)
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
+  const onFailRef = useRef(onFail)
+  onFailRef.current = onFail
   const [fallback, setFallback] = useState(false)
   const dissolved = useRef(false)
 
@@ -235,6 +247,7 @@ function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean
       video: filmVideo,
       // Starts fully opaque at zoom 1.04 so #boot's violet dot & BlackHole's singularity hand off with zero dip
       initial: { opacity: 1, zoom: 1.04, particles: 0.35 },
+      onFail: () => onFailRef.current(),
     })
     if (!s) {
       setFallback(true)
@@ -310,6 +323,7 @@ function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean
           autoPlay
           muted
           playsInline
+          onError={() => onFailRef.current()}
           className="h-full w-full object-cover transition-opacity duration-700"
           style={{ opacity: stage >= STAGE.settle ? 0 : 1 }}
         />
@@ -321,6 +335,11 @@ function IntroFilm({ stage, skipped, onDone }: { stage: number; skipped: boolean
 export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?: number; skipped: boolean; onSkip: () => void }) {
   const ref = useRef<HTMLElement>(null)
   const reduce = useReducedMotion()
+  const webgl = useSyncExternalStore(
+    galaxyBus.subscribeWebGLAvailable,
+    galaxyBus.isWebGLAvailable,
+    galaxyBus.isWebGLAvailable,
+  )
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] })
   const y = useTransform(scrollYProgress, [0, 1], [0, -140])
   const opacity = useTransform(scrollYProgress, [0, 0.75], [1, 0])
@@ -331,7 +350,10 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
   const shown = settled ? WORD : text
   const [blip, setBlip] = useState(false)
   const [doneRun, setDoneRun] = useState(-1)
-  const showFilm = stage >= STAGE.spark && doneRun !== run
+  const [filmFailedRun, setFilmFailedRun] = useState(-1)
+  const activeFilm = stage >= STAGE.spark && filmFailedRun !== run ? filmUrl : ""
+  const hasFilm = !!activeFilm
+  const showFilm = hasFilm && doneRun !== run
 
   // Drive synchronized Big Bang → Hero settle → deep-space ambient bed audio cues
   useEffect(() => {
@@ -394,8 +416,19 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
         )}
       </AnimatePresence>
 
-      <AnimatePresence>{stage >= STAGE.spark && stage < STAGE.settle && <IntroStage key={`intro-${run}`} stage={stage} onSkip={onSkip} />}</AnimatePresence>
-      {showFilm && <IntroFilm key={`film-${run}`} stage={stage} skipped={skipped} onDone={() => setDoneRun(run)} />}
+      <AnimatePresence>
+        {stage >= STAGE.spark && stage < STAGE.settle && <IntroStage key={`intro-${run}`} stage={stage} hasFilm={hasFilm} onSkip={onSkip} />}
+      </AnimatePresence>
+      {showFilm && (
+        <IntroFilm
+          key={`film-${run}`}
+          film={activeFilm}
+          stage={stage}
+          skipped={skipped}
+          onDone={() => setDoneRun(run)}
+          onFail={() => setFilmFailedRun(run)}
+        />
+      )}
 
       <div
         aria-hidden
@@ -450,7 +483,7 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
                 </p>
               </div>
 
-              <div data-hero-in style={{ opacity: online ? undefined : 0 }} className="pointer-events-auto flex items-center gap-3">
+              <div data-hero-in style={{ opacity: online ? undefined : 0 }} className="pointer-events-auto flex flex-wrap items-center gap-3">
                 <a
                   href="#about"
                   aria-label="Scroll to About"
@@ -464,6 +497,19 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
                 >
                   Contact
                 </a>
+                {!reduce && webgl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiConfirm()
+                      galaxyBus.setExperienceMode("pilot")
+                    }}
+                    className="flex h-11 items-center gap-2 rounded-full border border-violet/50 bg-violet/14 px-5 font-mono text-[11px] tracking-[0.14em] text-ink uppercase backdrop-blur-md transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/16 hover:shadow-[0_0_24px_rgba(103,232,249,0.22)]"
+                  >
+                    <span aria-hidden className="text-cyan">✦</span>
+                    Explore in 3D
+                  </button>
+                )}
               </div>
             </div>
           )}

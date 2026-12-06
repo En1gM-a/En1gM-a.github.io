@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { CloseIcon, MenuIcon } from "./icons"
 import { profile } from "../data/content"
 import { useAudio } from "../audio/useAudio"
 import { soundEngine } from "../audio/engine"
+import { galaxyBus } from "../three/bus"
 
 const LINKS = [
   { id: "home", label: "Home" },
@@ -14,6 +15,37 @@ const LINKS = [
 ]
 
 const BAR_WEIGHTS = [0.65, 1.0, 0.82, 0.55]
+
+/** Compact HUD button launching the non-scroll Cinematic Space Flight experience */
+function SpaceFlightTrigger() {
+  const reduce = useReducedMotion()
+  const webgl = useSyncExternalStore(
+    galaxyBus.subscribeWebGLAvailable,
+    galaxyBus.isWebGLAvailable,
+    galaxyBus.isWebGLAvailable,
+  )
+  if (reduce || !webgl) return null
+
+  const launch = () => {
+    soundEngine.playUiConfirm()
+    galaxyBus.setExperienceMode("pilot")
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={launch}
+      aria-label="Enter Cinematic Space Flight mode"
+      title="Launch 3D Space Flight — pilot freely through the galaxy, planets & nebula"
+      className="group flex min-h-10 items-center gap-2 rounded-full border border-violet/45 bg-violet/12 px-3 font-mono text-[10px] tracking-[0.16em] text-ink uppercase backdrop-blur-md transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/15 hover:shadow-[0_0_20px_rgba(103,232,249,0.22)]"
+    >
+      <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+        <path d="M13.5 2.5L7.6 14L6.2 9.4L1.6 8L13.5 2.5Z" stroke="#67e8f9" strokeWidth="1.4" strokeLinejoin="round" />
+      </svg>
+      <span className="hidden sm:inline">Space Flight</span>
+    </button>
+  )
+}
 
 /** Compact live-reactive HUD audio toggle (0 CPU when muted) */
 function AudioToggle() {
@@ -169,6 +201,7 @@ export function Nav({ visible }: { visible: boolean }) {
             ))}
           </ul>
 
+          <SpaceFlightTrigger />
           <AudioToggle />
 
           <button
