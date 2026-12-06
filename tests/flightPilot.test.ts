@@ -1,0 +1,189 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import * as THREE from "three"
+import { CRUISE_WAYPOINTS, SECTOR_PERIMETER_RADIUS, STAR_LANDMARKS, getLandmarkById } from "../src/three/starSystemLayout.ts"
+import { createFlightPilot } from "../src/three/flightPilot.ts"
+
+test("starts in Autopilot Cruise on enter(), ignores passive corner cursor, and switches to manual on flight input", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(1.1, 4.4, 17.6)
+  cam.lookAt(8.4, -2.9, 0)
+  pilot.enter(cam)
+
+  assert.equal(pilot.getSubMode(), "cruise")
+
+  // Simulate post-click mouse parked in top-right navbar corner with no drag or keys
+  pilot.setInput({ lookX: 0.92, lookY: 0.9, activeSteering: false })
+  const startPos = cam.position.clone()
+  let lastSnap = pilot.update(cam, 0.016, 16 / 9)
+  for (let i = 0; i < 45; i++) {
+    lastSnap = pilot.update(cam, 0.016, 16 / 9)
+  }
+
+  assert.equal(lastSnap.subMode, "cruise")
+  assert.ok(cam.position.distanceTo(startPos) > 0.5, "cruise should smoothly move forward along scenic arc")
+  assert.ok(Number.isFinite(cam.position.x) && Number.isFinite(cam.position.y) && Number.isFinite(cam.position.z))
+
+  // Any explicit flight input takes over manual control immediately
+  pilot.setInput({ throttle: 1 })
+  const manualSnap = pilot.update(cam, 0.016, 16 / 9)
+  assert.equal(manualSnap.subMode, "manual")
+
+  // Re-engaging Autopilot Cruise works cleanly
+  pilot.setInput({ throttle: 0 })
+  pilot.resumeCruise()
+  assert.equal(pilot.getSubMode(), "cruise")
+})
+
+test("manual Hyperspace Boost accelerates speed, widens FOV within safe cap, drains capacitor, and recharges after release", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(0, 6, 20)
+  cam.lookAt(0, 6, 0)
+  pilot.enter(cam)
+
+  pilot.setInput({ throttle: 1, boost: true })
+  let sawBoosting = false
+  let peakFov = 55
+  let peakSpeed = 0
+  let endSnap = pilot.update(cam, 0.016, 16 / 9)
+
+  for (let i = 0; i < 220; i++) {
+    endSnap = pilot.update(cam, 0.016, 16 / 9)
+    if (endSnap.boosting) sawBoosting = true
+    peakFov = Math.max(peakFov, cam.fov)
+    peakSpeed = Math.max(peakSpeed, endSnap.speedUnits)
+  }
+
+  assert.ok(sawBoosting, "expected boost to activate")
+  assert.ok(peakSpeed > 18, `expected boosted speed > 18 u/s, got ${peakSpeed}`)
+  assert.ok(peakFov > 62 && peakFov <= 55 + 16.5, `expected FOV push within safe cap, got ${peakFov}`)
+  assert.ok(endSnap.boostEnergy < 0.1, `expected capacitor to drain, got ${endSnap.boostEnergy}`)
+
+  pilot.setInput({ throttle: 0, boost: false })
+  for (let i = 0; i < 240; i++) {
+    endSnap = pilot.update(cam, 0.016, 16 / 9)
+  }
+  assert.ok(endSnap.boostEnergy > 0.5, `expected capacitor to recharge > 0.5, got ${endSnap.boostEnergy}`)
+})
+
+test("manual pitch clamps to +-72 deg, roll auto-levels at rest, and sector perimeter steers ship back inward", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(0, 4, 20)
+  cam.lookAt(0, 4, 0)
+  pilot.enter(cam)
+
+  // Hard upward pitch & manual roll
+  pilot.setInput({ activeSteering: true, steerY: 1, roll: 1 })
+  let snap = pilot.update(cam, 0.016, 16 / 9)
+  for (let i = 0; i < 120; i++) {
+    snap = pilot.update(cam, 0.016, 16 / 9)
+  }
+  assert.ok(Math.abs(snap.pitchDeg) <= 72.5, `pitch ${snap.pitchDeg} exceeded 72 deg clamp`)
+  const rolledDeg = Math.abs(snap.rollDeg)
+  assert.ok(rolledDeg > 8, `expected noticeable roll, got ${rolledDeg}`)
+
+  // Release roll -> auto-levels gently back toward 0
+  pilot.setInput({ activeSteering: false, steerY: 0, roll: 0 })
+  for (let i = 0; i < 150; i++) {
+    snap = pilot.update(cam, 0.016, 16 / 9)
+  }
+  assert.ok(Math.abs(snap.rollDeg) < rolledDeg * 0.25, `roll did not auto-level (${snap.rollDeg} vs ${rolledDeg})`)
+
+  // Outside sector perimeter facing outward -> perimeterWarning active & pulled inward
+  const outerCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  outerCam.position.set(0, 0, SECTOR_PERIMETER_RADIUS + 8)
+  outerCam.lookAt(0, 0, SECTOR_PERIMETER_RADIUS + 30)
+  pilot.enter(outerCam)
+  pilot.setInput({ throttle: 1 })
+  let warnSeen = false
+  for (let i = 0; i < 90; i++) {
+    snap = pilot.update(outerCam, 0.016, 16 / 9)
+    if (snap.perimeterWarning) warnSeen = true
+  }
+  assert.ok(warnSeen, "expected perimeterWarning beyond 78u")
+  assert.ok(outerCam.position.length() < SECTOR_PERIMETER_RADIUS + 14, "ship drifted unchecked outside sector")
+})
+
+test("Quantum Warp to a planet transitions smoothly into Orbital Lock; warping to Black Hole settles in safe viewing orbit without capture", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(1.1, 4.4, 17.6)
+  cam.lookAt(8.4, -2.9, 0)
+  pilot.enter(cam)
+
+  assert.equal(pilot.warpTo("planet-0"), true)
+  assert.equal(pilot.getSubMode(), "warp")
+
+  let snap = pilot.update(cam, 0.016, 16 / 9)
+  for (let i = 0; i < 180; i++) {
+    snap = pilot.update(cam, 0.016, 16 / 9)
+  }
+  const sugbo = getLandmarkById("planet-0")!
+  const distSugbo = cam.position.distanceTo(new THREE.Vector3(...sugbo.pos))
+  assert.equal(snap.subMode, "orbit")
+  assert.equal(snap.lockedLandmarkId, "planet-0")
+  assert.ok(Math.abs(distSugbo - Math.hypot(sugbo.orbitRadius, sugbo.orbitElevation)) < 2.0, `unexpected orbit dist ${distSugbo}`)
+
+  // Warp to Black Hole -> safe viewing orbit at 18.5u outside 16u tidal zone, never auto-captured
+  assert.equal(pilot.warpTo("blackhole"), true)
+  for (let i = 0; i < 200; i++) {
+    snap = pilot.update(cam, 0.016, 16 / 9)
+    assert.equal(snap.blackHoleCaptured, false, "Black Hole warp must never prematurely capture the player")
+  }
+  assert.equal(snap.subMode, "orbit")
+  assert.equal(snap.lockedLandmarkId, "blackhole")
+  assert.equal(snap.blackHolePull, 0)
+})
+
+test("flying manually inside Black Hole tidal zone ramps pull and triggers capture inside 6.8u", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const bh = getLandmarkById("blackhole")!
+  const bhPos = new THREE.Vector3(...bh.pos)
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(bh.pos[0] + 12.5, bh.pos[1], bh.pos[2])
+  cam.lookAt(bhPos)
+  pilot.enter(cam)
+
+  pilot.setInput({ throttle: 1, boost: false })
+  let maxPull = 0
+  let captured = false
+  for (let i = 0; i < 180; i++) {
+    const snap = pilot.update(cam, 0.016, 16 / 9)
+    maxPull = Math.max(maxPull, snap.blackHolePull)
+    if (snap.blackHoleCaptured) {
+      captured = true
+      break
+    }
+  }
+
+  assert.ok(maxPull > 0.2, `expected gravitational pull inside 16u, got ${maxPull}`)
+  assert.equal(captured, true, "expected capture once flying inside 6.8u event horizon")
+})
+
+test("survives huge tab-switch dt spikes and NaN steering inputs without NaN camera state", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(10, 4, 20)
+  cam.lookAt(0, 0, 0)
+  pilot.enter(cam)
+
+  pilot.setInput({
+    activeSteering: true,
+    steerX: Number.NaN,
+    steerY: Number.POSITIVE_INFINITY,
+    lookX: Number.NaN,
+    lookY: Number.NaN,
+    throttle: Number.NaN,
+    strafe: Number.NaN,
+    roll: Number.NaN,
+    boost: true,
+  })
+
+  const snap = pilot.update(cam, 5.0, 16 / 9)
+  assert.ok(Number.isFinite(cam.position.x) && Number.isFinite(cam.position.y) && Number.isFinite(cam.position.z))
+  assert.ok(Number.isFinite(cam.quaternion.x) && Number.isFinite(cam.quaternion.w))
+  assert.ok(Number.isFinite(snap.speedNorm) && Number.isFinite(snap.boostEnergy) && Number.isFinite(snap.headingDeg))
+})
