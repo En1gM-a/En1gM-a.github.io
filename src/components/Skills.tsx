@@ -157,10 +157,10 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
       const depth = (Math.sin(a) + 1) / 2 // 0 = behind planet, 1 = foreground
       const isHovered = hoveredRef.current === i
       const dimmed = active !== null && active !== gi && !isHovered
-      const scale = isHovered ? 1.24 : 0.7 + depth * 0.38
+      const scale = isHovered ? 1.32 : 0.78 + depth * 0.36
       n.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`
       n.style.zIndex = isHovered ? "20" : depth > 0.5 ? "4" : "1"
-      n.style.opacity = String((isHovered ? 1 : dimmed ? 0.22 : 0.52 + depth * 0.48).toFixed(3))
+      n.style.opacity = String((isHovered ? 1 : dimmed ? 0.28 : 0.74 + depth * 0.26).toFixed(3))
     }
   })
 
@@ -212,7 +212,7 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
       {/* 3D Three.js core planet */}
       <CorePlanetOrb active={active} steer={steer} />
 
-      {/* Orbiting Brand-Logo Satellite Pods */}
+      {/* Pure Floating Brand Logos in 3D Orbit (zero circle borders or heavy dark capsules) */}
       {flat.map(({ item, gi, groupTitle }, i) => {
         const tint = TINTS[gi]
         const lit = active === gi || hoveredIdx === i
@@ -240,35 +240,20 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
               setHoveredIdx((cur) => (cur === i ? null : cur))
               onHoverGroup(null)
             }}
-            className={`group absolute top-1/2 left-1/2 flex items-center justify-center rounded-full border bg-deep/78 backdrop-blur-md transition-[border-color,box-shadow] duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan ${
-              compact ? "size-9" : "size-11"
-            }`}
-            style={{
-              borderColor: lit ? `${tint}cc` : "rgb(186 208 255 / 0.24)",
-              boxShadow: lit
-                ? `inset 0 1px 0 rgb(255 255 255 / 0.28), 0 0 18px ${tint}40, 0 8px 20px rgb(3 4 9 / 0.72)`
-                : "inset 0 1px 0 rgb(255 255 255 / 0.16), 0 6px 16px rgb(3 4 9 / 0.65)",
-            }}
+            className="group absolute top-1/2 left-1/2 flex items-center justify-center rounded-full p-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan"
           >
-            {/* Subtle twin miniature satellite solar-array struts */}
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -left-2 h-[3px] w-2 rounded-l-[2px] border border-r-0 border-white/20 transition-colors duration-200"
-              style={{ backgroundColor: lit ? `${tint}99` : "rgb(148 163 210 / 0.28)" }}
-            />
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -right-2 h-[3px] w-2 rounded-r-[2px] border border-l-0 border-white/20 transition-colors duration-200"
-              style={{ backgroundColor: lit ? `${tint}99` : "rgb(148 163 210 / 0.28)" }}
+            <SkillIcon
+              name={item}
+              size={compact ? 23 : 30}
+              orbit
+              glowColor={lit ? `${tint}cc` : undefined}
+              className="text-ink"
             />
 
-            {/* Real brand logo / Lucide glyph */}
-            <SkillIcon name={item} size={compact ? 17 : 22} className="text-cyan" />
-
-            {/* Subtle hover/focus telemetry tooltip */}
+            {/* Crisp aerospace tooltip on hover / keyboard focus */}
             <span
               role="tooltip"
-              className={`pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/18 bg-void/92 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-ink uppercase shadow-lg backdrop-blur-md transition-opacity duration-150 ${
+              className={`pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/18 bg-void/92 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-ink uppercase shadow-lg backdrop-blur-md transition-opacity duration-150 ${
                 hoveredIdx === i ? "opacity-100" : "opacity-0"
               }`}
               style={{ borderColor: hoveredIdx === i ? `${tint}88` : undefined }}
