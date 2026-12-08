@@ -42,20 +42,25 @@ type Options = {
   onContextLost?: () => void
 }
 
-// Deep-cosmos sky dome: sweeping Milky Way band, dark Great Rift dust lanes, and rich Hubble/JWST gas color
-const skyDomeVertex = /* glsl */ `
-  varying vec3 vDir;
+// Equirectangular bake + 1-tap sample for the Milky Way sky dome (eliminates 128 live 3D hashes/px per frame)
+const bakeQuadVertex = /* glsl */ `
+  varying vec2 vUv;
   void main() {
-    vDir = normalize(position);
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`
+
+const skyDomeVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `
 
-const skyDomeFragment = /* glsl */ `
-  uniform float uTime;
-  uniform float uDim;
-  uniform float uBloom;
-  varying vec3 vDir;
+const skyDomeBakeFragment = /* glsl */ `
+  varying vec2 vUv;
 
   float hash3(vec3 p) {
     p = fract(p * vec3(443.897, 441.423, 437.195));
@@ -92,13 +97,15 @@ const skyDomeFragment = /* glsl */ `
   }
 
   void main() {
-    vec3 d = normalize(vDir);
+    float phi = vUv.x * 6.2831853;
+    float theta = (1.0 - vUv.y) * 3.1415927;
+    vec3 d = vec3(-cos(phi) * sin(theta), cos(theta), sin(phi) * sin(theta));
     vec3 galNormal = normalize(vec3(0.42, 0.84, -0.34));
     float lat = dot(d, galNormal);
     float band = exp(-lat * lat * 10.5);
     float broad = exp(-lat * lat * 2.8);
 
-    vec3 flow = d * 2.5 + vec3(uTime * 0.004, -uTime * 0.0025, 0.0);
+    vec3 flow = d * 2.5;
     float n1 = fbm3(flow);
     float n2 = fbm3(flow * 1.9 + vec3(n1 * 1.45, -n1 * 1.15, 4.2));
     float n3 = fbm3(flow * 3.2 + vec3(7.3, n2 * 1.6, 2.1));
@@ -126,14 +133,25 @@ const skyDomeFragment = /* glsl */ `
     col += vec3(0.38, 0.56, 0.86) * ridge * 0.32;
     col *= 1.0 - rift * 0.82;
 
+    gl_FragColor = vec4(col / (1.0 + col * 0.45), 1.0);
+  }
+`
+
+const skyDomeFragment = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uDim;
+  uniform float uBloom;
+  varying vec2 vUv;
+  void main() {
+    vec3 base = texture2D(uMap, vUv).rgb;
     float gain = (0.28 + 0.24 * uDim) * (1.0 + uBloom * 0.45);
-    vec3 lit = (col / (1.0 + col * 0.45)) * gain;
+    vec3 lit = base * gain;
     float alpha = clamp(max(lit.r, max(lit.g, lit.b)) * 1.4, 0.0, 1.0);
     gl_FragColor = vec4(lit, alpha);
   }
 `
 
-// Distant "galaxies far, far away": procedural tilted spirals & edge-on dust-lane galaxies
+// Distant "galaxies far, far away": baked once per spec into 256x256 textures, sampled cheaply at runtime
 const distantGalaxyVertex = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -142,7 +160,7 @@ const distantGalaxyVertex = /* glsl */ `
   }
 `
 
-const distantGalaxyFragment = /* glsl */ `
+const distantGalaxyBakeFragment = /* glsl */ `
   uniform vec3 uCore;
   uniform vec3 uArm;
   uniform vec3 uKnot;
@@ -150,8 +168,6 @@ const distantGalaxyFragment = /* glsl */ `
   uniform float uArms;
   uniform float uSpin;
   uniform float uDust;
-  uniform float uTime;
-  uniform float uOpacity;
   varying vec2 vUv;
 
   float hash2(vec2 p) {
@@ -186,9 +202,12 @@ const distantGalaxyFragment = /* glsl */ `
     vec2 p = vec2(uv.x, uv.y / max(0.14, uTilt));
     float r = length(p);
     float diskEdge = 1.0 - smoothstep(0.32, 0.96, length(uv));
-    if (diskEdge <= 0.001) discard;
+    if (diskEdge <= 0.001) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
 
-    float ang = atan(p.y, p.x) + uTime * 0.025;
+    float ang = atan(p.y, p.x);
     float logR = log(max(r, 0.025));
     float turb = fbm2(p * 4.2 + vec2(uSpin * 1.7, 2.3));
     float spiralWave = 0.5 + 0.5 * cos(ang * uArms - logR * uSpin + (turb - 0.5) * 2.6);
@@ -206,9 +225,19 @@ const distantGalaxyFragment = /* glsl */ `
     col += uKnot * knots;
     col *= 1.0 - lane * uDust * 0.72;
 
-    vec3 lit = col * diskEdge * uOpacity;
+    vec3 lit = col * diskEdge;
     float alpha = clamp(max(lit.r, max(lit.g, lit.b)), 0.0, 1.0);
     gl_FragColor = vec4(lit, alpha);
+  }
+`
+
+const distantGalaxyFragment = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uOpacity;
+  varying vec2 vUv;
+  void main() {
+    vec4 t = texture2D(uMap, vUv);
+    gl_FragColor = vec4(t.rgb * uOpacity, t.a * uOpacity);
   }
 `
 
@@ -546,7 +575,72 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
   const coarsePointer = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
   const composer = createCameraComposer(curves, { mobile, reduce, coarsePointer })
 
-  // Deep-cosmos procedural Milky Way sky dome (1 draw call, zero seams)
+  // Bake Milky Way sky dome & distant galaxies once into render targets so steady playback uses 1 texture fetch/px
+  const distantSpecs = mobile ? DISTANT_GALAXIES.slice(0, 2) : DISTANT_GALAXIES
+  const skyBakeRT = new THREE.WebGLRenderTarget(mobile ? 512 : 1024, mobile ? 256 : 512, {
+    depthBuffer: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+  })
+  const distantBakeRTs = distantSpecs.map(
+    () =>
+      new THREE.WebGLRenderTarget(256, 256, {
+        depthBuffer: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      }),
+  )
+  const bakeBackdrop = () => {
+    const prev = renderer.getRenderTarget()
+    const bakeScene = new THREE.Scene()
+    const bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+    const bakeGeo = new THREE.PlaneGeometry(2, 2)
+    const skyBakeMat = new THREE.ShaderMaterial({ vertexShader: bakeQuadVertex, fragmentShader: skyDomeBakeFragment })
+    const bakeQuad = new THREE.Mesh(bakeGeo, skyBakeMat)
+    bakeScene.add(bakeQuad)
+
+    renderer.setRenderTarget(skyBakeRT)
+    renderer.clear(true, false, false)
+    renderer.render(bakeScene, bakeCam)
+
+    const dgBakeMat = new THREE.ShaderMaterial({
+      vertexShader: bakeQuadVertex,
+      fragmentShader: distantGalaxyBakeFragment,
+      uniforms: {
+        uCore: { value: new THREE.Color() },
+        uArm: { value: new THREE.Color() },
+        uKnot: { value: new THREE.Color() },
+        uTilt: { value: 0.4 },
+        uArms: { value: 2 },
+        uSpin: { value: 5 },
+        uDust: { value: 0.5 },
+      },
+    })
+    bakeQuad.material = dgBakeMat
+    for (let i = 0; i < distantSpecs.length; i++) {
+      const spec = distantSpecs[i]
+      dgBakeMat.uniforms.uCore.value.set(spec.core)
+      dgBakeMat.uniforms.uArm.value.set(spec.arm)
+      dgBakeMat.uniforms.uKnot.value.set(spec.knot)
+      dgBakeMat.uniforms.uTilt.value = spec.tilt
+      dgBakeMat.uniforms.uArms.value = spec.arms
+      dgBakeMat.uniforms.uSpin.value = spec.spin
+      dgBakeMat.uniforms.uDust.value = spec.dust
+      renderer.setRenderTarget(distantBakeRTs[i])
+      renderer.clear(true, false, false)
+      renderer.render(bakeScene, bakeCam)
+    }
+
+    renderer.setRenderTarget(prev)
+    bakeGeo.dispose()
+    skyBakeMat.dispose()
+    dgBakeMat.dispose()
+  }
+  bakeBackdrop()
+
+  // Deep-cosmos baked Milky Way sky dome (1 draw call, 1 texture tap/px)
   const skyDomeMat = new THREE.ShaderMaterial({
     vertexShader: skyDomeVertex,
     fragmentShader: skyDomeFragment,
@@ -559,17 +653,18 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     blendDst: THREE.OneFactor,
     blendSrcAlpha: THREE.OneFactor,
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { uTime: { value: 0 }, uDim: { value: 1 }, uBloom: { value: 0 } },
+    uniforms: { uMap: { value: skyBakeRT.texture }, uDim: { value: 1 }, uBloom: { value: 0 } },
   })
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(185, 32, 24), skyDomeMat)
   skyDome.renderOrder = -10
   worldScene.add(skyDome)
 
-  // Distant procedural galaxies floating in deep 3D parallax beyond the outer rim
+  // Distant baked spiral galaxies floating in deep 3D parallax beyond the outer rim
   const distantGalaxies: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; alpha: number }[] = []
   const distantGeo = new THREE.PlaneGeometry(1, 1)
   const pathCenter = new THREE.Vector3(0, 4, 4)
-  for (const spec of mobile ? DISTANT_GALAXIES.slice(0, 2) : DISTANT_GALAXIES) {
+  for (let i = 0; i < distantSpecs.length; i++) {
+    const spec = distantSpecs[i]
     const mat = new THREE.ShaderMaterial({
       vertexShader: distantGalaxyVertex,
       fragmentShader: distantGalaxyFragment,
@@ -583,14 +678,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
       blendSrcAlpha: THREE.OneFactor,
       blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
       uniforms: {
-        uCore: { value: new THREE.Color(spec.core) },
-        uArm: { value: new THREE.Color(spec.arm) },
-        uKnot: { value: new THREE.Color(spec.knot) },
-        uTilt: { value: spec.tilt },
-        uArms: { value: spec.arms },
-        uSpin: { value: spec.spin },
-        uDust: { value: spec.dust },
-        uTime: { value: 0 },
+        uMap: { value: distantBakeRTs[i].texture },
         uOpacity: { value: spec.alpha },
       },
     })
@@ -614,12 +702,12 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     uniforms: {
       uTime: { value: 0 },
       uSize: { value: 36 * dpr },
-      uMaxSize: { value: 34 * dpr },
+      uMaxSize: { value: 18 * dpr },
       uWarp: { value: 0 },
       uDim: { value: 1 },
     },
   })
-  const galaxy = new THREE.Points(buildGalaxy(mobile ? 30000 : 76000), galaxyMat)
+  const galaxy = new THREE.Points(buildGalaxy(mobile ? 22000 : 48000), galaxyMat)
   galaxy.rotation.z = 0.12
   worldScene.add(galaxy)
 
@@ -762,7 +850,6 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
   let flown = 0
   let streakSmooth = 0.02
   let lastTeleport = scrollKinematics.sample(0).teleportCount
-  let remeasureTimer = 1.5
   let time = 0
   let last = performance.now()
   let raf = 0
@@ -786,11 +873,6 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
 
     if (!reduce) {
       time += dt * (1 + warp * 7)
-      remeasureTimer -= dt
-      if (remeasureTimer <= 0) {
-        anchors.measure()
-        remeasureTimer = 1.5
-      }
     }
 
     const inPilot = experienceMode === "pilot" && !reduce
@@ -897,14 +979,12 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
       }
     }
 
-    skyDomeMat.uniforms.uTime.value = time
     skyDomeMat.uniforms.uDim.value = dim * e
     skyDomeMat.uniforms.uBloom.value = motionState.bloom
     skyDome.rotation.y = time * 0.0022
 
     for (let i = 0; i < distantGalaxies.length; i++) {
       const dg = distantGalaxies[i]
-      dg.mat.uniforms.uTime.value = time
       dg.mat.uniforms.uOpacity.value = dg.alpha * (0.62 + 0.38 * dim) * e
     }
 
@@ -948,10 +1028,31 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
   }
 
   let paused = false
+  let started = false
+  let live = true
+  let contextLost = false
+  let lostTimer = 0
+
+  const shouldRun = () =>
+    live && started && !contextLost && !document.hidden && !reduce && (!paused || experienceMode === "pilot")
+
   const loop = (now: number) => {
-    if (paused && experienceMode !== "pilot") last = now
-    else render(now)
-    raf = requestAnimationFrame(loop)
+    raf = 0
+    if (!shouldRun()) return
+    render(now)
+    if (shouldRun()) raf = requestAnimationFrame(loop)
+  }
+
+  const syncLoop = () => {
+    if (shouldRun()) {
+      if (!raf) {
+        last = performance.now()
+        raf = requestAnimationFrame(loop)
+      }
+    } else if (raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
   }
 
   const onPointer = (e: PointerEvent) => {
@@ -959,18 +1060,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     pointer.ty = -(e.clientY / window.innerHeight - 0.5) * 2
   }
 
-  let started = false
-  let live = true
-  let contextLost = false
-  let lostTimer = 0
-
-  const onVisibility = () => {
-    cancelAnimationFrame(raf)
-    if (started && !contextLost && !document.hidden && !reduce) {
-      last = performance.now()
-      raf = requestAnimationFrame(loop)
-    }
-  }
+  const onVisibility = () => syncLoop()
   const onResize = () => {
     resize()
     if (reduce && started && !contextLost) render(performance.now())
@@ -979,7 +1069,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
   const onLost = (e: Event) => {
     e.preventDefault()
     contextLost = true
-    cancelAnimationFrame(raf)
+    syncLoop()
     window.clearTimeout(lostTimer)
     lostTimer = window.setTimeout(() => {
       if (live && contextLost) onContextLost?.()
@@ -989,12 +1079,10 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     contextLost = false
     window.clearTimeout(lostTimer)
     if (!live) return
+    bakeBackdrop()
     resize()
     render(performance.now())
-    if (started && !document.hidden && !reduce) {
-      last = performance.now()
-      raf = requestAnimationFrame(loop)
-    }
+    syncLoop()
   }
 
   resize()
@@ -1024,7 +1112,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     started = true
     last = performance.now()
     render(last)
-    if (!reduce && !document.hidden) raf = requestAnimationFrame(loop)
+    syncLoop()
   })
 
   return {
@@ -1073,6 +1161,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
         lastLockCandidate = null
         soundEngine.stopPilotAudio()
       }
+      syncLoop()
     },
     pilot: {
       setInput: (partial) => pilotEngine.setInput(partial),
@@ -1094,6 +1183,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     },
     setPaused: (p) => {
       paused = p
+      syncLoop()
     },
     setWarp: (amount) => {
       if (reduce) return
@@ -1113,9 +1203,10 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     },
     dispose: () => {
       live = false
+      started = false
       window.clearTimeout(readyTimer)
       window.clearTimeout(lostTimer)
-      cancelAnimationFrame(raf)
+      syncLoop()
       arriveAnim?.cancel()
       warpAnim?.cancel()
       bloomAnim?.cancel()
@@ -1125,6 +1216,8 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
       starSystem?.dispose()
       starSystem = null
       props.dispose()
+      skyBakeRT.dispose()
+      distantBakeRTs.forEach((rt) => rt.dispose())
       worldScene.environment = null
       env.dispose()
       window.removeEventListener("resize", onResize)

@@ -144,7 +144,11 @@ export function createProps(
     ]
   }
   measure()
-  let remeasure = 0
+  let ro: ResizeObserver | null = null
+  if (typeof ResizeObserver !== "undefined" && document.body) {
+    ro = new ResizeObserver(measure)
+    ro.observe(document.body)
+  }
 
   // Input. Mouse: grab him, drag, throw. Touch: tap to poke him spinning (dragging would fight the page scroll)
   const pointer = { x: -1, y: -1 }
@@ -268,11 +272,7 @@ export function createProps(
       const jumped = flight.teleported || Math.abs(sy - lastScroll) > vh * 2
       scrollVel = jumped ? 0 : scrollVel + ((dt > 0 ? (sy - lastScroll) / dt : 0) - scrollVel) * Math.min(1, dt * 6)
       lastScroll = sy
-      remeasure -= dt
-      if (remeasure <= 0 || dt === 0) {
-        measure()
-        remeasure = 2
-      }
+      if (dt === 0) measure()
       const fade = smooth(Math.min(1, Math.max(0, (arrive - 0.35) / 0.65)))
 
       // Astronaut: pick the anchor for this scroll position, then float toward it
@@ -414,6 +414,8 @@ export function createProps(
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onUp)
       window.removeEventListener("resize", measure)
+      ro?.disconnect()
+      ro = null
       document.documentElement.style.cursor = ""
       document.body.style.userSelect = ""
       astroScene.environment = null
