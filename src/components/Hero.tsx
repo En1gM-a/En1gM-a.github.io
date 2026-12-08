@@ -382,15 +382,26 @@ export function Hero({ stage, run = 0, skipped, onSkip }: { stage: number; run?:
     return () => scope.revert()
   }, [online, run])
 
-  // An occasional signal glitch on the title once the hero is live
+  // An occasional signal glitch on the title once the hero is live (paused offscreen)
   useEffect(() => {
     if (!online || reduce) return
+    let inView = true
+    const el = ref.current
+    const io = el
+      ? new IntersectionObserver(([entry]) => {
+          inView = entry.isIntersecting
+          if (!inView) setBlip(false)
+        })
+      : null
+    if (el && io) io.observe(el)
     let off = 0
     const id = window.setInterval(() => {
+      if (!inView || document.hidden) return
       setBlip(true)
       off = window.setTimeout(() => setBlip(false), 280)
     }, 6500)
     return () => {
+      io?.disconnect()
       window.clearInterval(id)
       window.clearTimeout(off)
     }

@@ -24,11 +24,11 @@ function Rich({ text }: { text: string }) {
 }
 
 function Word({ children, progress, range }: { children: string; progress: MotionValue<number>; range: [number, number] }) {
-  // Unrevealed words stay at 3:1 contrast so the statement is never unreadable
-  const opacity = useTransform(progress, range, [0.42, 1])
-  const blur = useTransform(progress, range, ["blur(6px)", "blur(0px)"])
+  // Unrevealed words stay legible while gliding gently into full focus on the GPU
+  const opacity = useTransform(progress, range, [0.38, 1])
+  const y = useTransform(progress, range, [6, 0])
   return (
-    <motion.span aria-hidden style={{ opacity, filter: blur }} className="inline-block">
+    <motion.span aria-hidden style={{ opacity, y }} className="inline-block">
       {children}&nbsp;
     </motion.span>
   )
@@ -41,7 +41,7 @@ function Statement() {
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.9", "end 0.5"] })
   const words = profile.statement.split(" ")
   return (
-    <p ref={ref} className="max-w-5xl text-[clamp(30px,4.8vw,64px)] leading-[1.08] font-bold tracking-tight text-balance drop-shadow-[0_2px_18px_rgba(3,4,9,0.85)]">
+    <p ref={ref} className="max-w-5xl text-[clamp(30px,4.8vw,64px)] leading-[1.08] font-bold tracking-tight text-balance [text-shadow:0_2px_18px_rgba(3,4,9,0.85)]">
       <span className="sr-only">{profile.statement}</span>
       {reduce
         ? <span aria-hidden>{profile.statement}</span>
@@ -97,7 +97,7 @@ function CrewCard() {
   const [flipped, setFlipped] = useState(false)
 
   return (
-    <div className="mx-auto w-full max-w-[380px] [perspective:1100px]">
+    <div className="mx-auto w-full max-w-[340px] [perspective:1100px]">
       <div className="relative transition-transform duration-300 hover:-translate-y-0.5">
         <motion.div
           className="relative aspect-[5/7] w-full"
@@ -105,8 +105,8 @@ function CrewCard() {
           animate={{ rotateY: flipped ? 180 : 0 }}
           transition={{ type: "spring", bounce: 0.2, visualDuration: 0.7 }}
         >
-          {/* Front */}
-          <div className="panel brackets absolute inset-0 flex flex-col overflow-hidden rounded-2xl p-5 [backface-visibility:hidden]">
+          {/* Front — crisp tinted glass without backdrop-filter so preserve-3d never flattens/flickers in Chromium */}
+          <div className="panel brackets absolute inset-0 flex flex-col overflow-hidden rounded-2xl p-5 [backface-visibility:hidden] [backdrop-filter:none] [-webkit-backdrop-filter:none] [background:linear-gradient(135deg,rgb(186_218_255/0.1)_0%,rgb(14_20_42/0.88)_42%,rgb(6_10_24/0.94)_100%)]">
             <div className="flex items-center justify-between">
               <p className="label text-cyan">Crew ID</p>
               <p className="label">KAB-0001</p>
@@ -150,7 +150,7 @@ function CrewCard() {
           </div>
 
           {/* Back */}
-          <div className="panel brackets absolute inset-0 flex flex-col items-center justify-between overflow-hidden rounded-2xl p-6 [backface-visibility:hidden] [transform:rotateY(180deg)]">
+          <div className="panel brackets absolute inset-0 flex flex-col items-center justify-between overflow-hidden rounded-2xl p-6 [backface-visibility:hidden] [backdrop-filter:none] [-webkit-backdrop-filter:none] [background:linear-gradient(135deg,rgb(186_218_255/0.1)_0%,rgb(14_20_42/0.88)_42%,rgb(6_10_24/0.94)_100%)] [transform:rotateY(180deg)]">
             <p className="label self-start text-cyan">Mission patch</p>
             <MissionPatch />
             <div className="grid w-full grid-cols-3 gap-3 border-t border-line pt-5">
@@ -175,7 +175,7 @@ function CrewCard() {
           setFlipped((f) => !f)
         }}
         aria-pressed={flipped}
-        className="label mx-auto mt-5 flex min-h-11 items-center gap-2 rounded-full border border-white/20 bg-deep/45 px-5 text-dim backdrop-blur-md transition-[border-color,background-color,color] hover:border-cyan/50 hover:bg-deep/65 hover:text-ink"
+        className="label mx-auto mt-3 flex min-h-11 items-center gap-2 rounded-full border border-white/20 bg-deep/45 px-5 text-dim backdrop-blur-md transition-[border-color,background-color,color] hover:border-cyan/50 hover:bg-deep/65 hover:text-ink"
       >
         <RotateIcon width={14} height={14} /> {flipped ? "Show ID" : "Flip card"}
       </button>

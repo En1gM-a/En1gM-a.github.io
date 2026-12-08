@@ -302,6 +302,8 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     let onScreen = true
     let disposed = false
     const pointer = { x: 1e5, y: 1e5, nx: 0, ny: 0, movedAt: -1e9 }
+    const canvasRect = { left: 0, top: 0 }
+    let rectDirty = true
     const tilt = new THREE.Vector2()
     const lean = new THREE.Vector2()
     const here = new THREE.Vector2()
@@ -341,6 +343,9 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const build = () => {
       const rect = canvas.getBoundingClientRect()
       if (rect.width < 2 || rect.height < 2) return
+      canvasRect.left = rect.left
+      canvasRect.top = rect.top
+      rectDirty = false
       w = rect.width
       h = rect.height
       renderer.setSize(w, h, false)
@@ -566,10 +571,19 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       build()
       if (reduce) render(0, 0, true)
     }
+    const onScroll = () => {
+      if (onScreen) rectDirty = true
+    }
     const onPointer = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect()
-      pointer.x = e.clientX - rect.left
-      pointer.y = e.clientY - rect.top
+      if (!onScreen || !running) return
+      if (rectDirty) {
+        const rect = canvas.getBoundingClientRect()
+        canvasRect.left = rect.left
+        canvasRect.top = rect.top
+        rectDirty = false
+      }
+      pointer.x = e.clientX - canvasRect.left
+      pointer.y = e.clientY - canvasRect.top
       pointer.nx = (e.clientX / window.innerWidth) * 2 - 1
       pointer.ny = (e.clientY / window.innerHeight) * 2 - 1
       pointer.movedAt = performance.now()
@@ -588,8 +602,14 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const onVisibility = () => (document.hidden ? pause() : play())
     const io = new IntersectionObserver(([entry]) => {
       onScreen = entry.isIntersecting
-      if (onScreen) play()
-      else pause()
+      if (onScreen) {
+        canvasRect.left = entry.boundingClientRect.left
+        canvasRect.top = entry.boundingClientRect.top
+        rectDirty = false
+        play()
+      } else {
+        pause()
+      }
     })
 
     let compiled = false
@@ -633,6 +653,7 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     }
 
     window.addEventListener("resize", onResize)
+    window.addEventListener("scroll", onScroll, { passive: true })
     window.addEventListener("pointermove", onPointer, { passive: true })
     document.addEventListener("pointerleave", onLeave)
     document.addEventListener("visibilitychange", onVisibility)
@@ -642,6 +663,7 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
       pause()
       io.disconnect()
       window.removeEventListener("resize", onResize)
+      window.removeEventListener("scroll", onScroll)
       window.removeEventListener("pointermove", onPointer)
       document.removeEventListener("pointerleave", onLeave)
       document.removeEventListener("visibilitychange", onVisibility)
