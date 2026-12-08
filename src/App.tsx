@@ -157,7 +157,7 @@ export default function App() {
 
       <div
         inert={inPilot}
-        className={`transition-opacity duration-300 ${inPilot ? "pointer-events-none opacity-0" : "opacity-100"}`}
+        className={`transition-[opacity,visibility] duration-300 ${inPilot ? "pointer-events-none invisible opacity-0" : "visible opacity-100"}`}
       >
         <main id="main">
           <Hero stage={stage} run={run} skipped={skipped} onSkip={skip} />

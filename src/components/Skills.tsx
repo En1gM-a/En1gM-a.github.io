@@ -117,6 +117,8 @@ function OrbitSystem({
   const reduce = useReducedMotion()
   const t = useRef(0)
   const halfRef = useRef(0)
+  const stageRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 })
+  const rectDirtyRef = useRef(true)
   const lastRingRef = useRef({ half: -1, tilt: -1 })
   const lastZRef = useRef<string[]>([])
   const lastBlockedRef = useRef<boolean[]>([])
@@ -138,22 +140,33 @@ function OrbitSystem({
   const steer = useRef({ speed: 1, tilt: baseTilt, targetSpeed: 1, targetTilt: baseTilt })
   useEffect(() => {
     steer.current.targetTilt = baseTilt
+    lastZRef.current = []
+    lastBlockedRef.current = []
+    lastRingRef.current.half = -1
     laidOutRef.current = false
   }, [baseTilt, compact])
 
-  // Cache stage width via ResizeObserver so useAnimationFrame never reads clientWidth per frame
+  // Cache stage metrics via ResizeObserver + passive scroll dirty flag so rAF and pointermove never force reflows
   useEffect(() => {
     const el = stage.current
     if (!el) return
     const syncWidth = () => {
       halfRef.current = el.clientWidth / 2
+      rectDirtyRef.current = true
       laidOutRef.current = false
+    }
+    const onScroll = () => {
+      if (inViewRef.current) rectDirtyRef.current = true
     }
     syncWidth()
     const ro = new ResizeObserver(syncWidth)
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      ro.disconnect()
+      window.removeEventListener("scroll", onScroll)
+    }
+  }, [inViewRef])
 
   const flat = skillGroups.flatMap((g, gi) => {
     const items = compact ? g.items.slice(0, 3) : g.items
@@ -214,7 +227,14 @@ function OrbitSystem({
   })
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
+    let r = stageRectRef.current
+    if (rectDirtyRef.current || r.width <= 0 || r.height <= 0) {
+      const box = e.currentTarget.getBoundingClientRect()
+      r = { left: box.left, top: box.top, width: box.width, height: box.height }
+      stageRectRef.current = r
+      rectDirtyRef.current = false
+    }
+    if (r.width <= 0 || r.height <= 0) return
     const px = (e.clientX - r.left) / r.width - 0.5
     const py = (e.clientY - r.top) / r.height - 0.5
     steer.current.targetSpeed = 1 + px * 2.8

@@ -53,16 +53,16 @@ test("destinationOpacity avoids blank mid-scroll dead zones and ramps Stop 0 smo
 
 test("clampMarkerPosition keeps 3D HUD landmark labels safely inside viewport edges", () => {
   const tl = clampMarkerPosition(0.01, 0.01, 1440, 900)
-  assert.ok(tl.x >= 88 && tl.y >= 74, `expected top-left clamped, got ${JSON.stringify(tl)}`)
+  assert.ok(tl.x >= 112 && tl.y >= 74, `expected top-left clamped for wide badges, got ${JSON.stringify(tl)}`)
 
   const br = clampMarkerPosition(0.99, 0.99, 1440, 900)
-  assert.ok(br.x <= 1440 - 88 && br.y <= 900 - 96, `expected bottom-right clamped, got ${JSON.stringify(br)}`)
+  assert.ok(br.x <= 1440 - 112 && br.y <= 900 - 96, `expected bottom-right clamped for wide badges, got ${JSON.stringify(br)}`)
 
   const center = clampMarkerPosition(0.5, 0.5, 1440, 900)
   assert.deepEqual(center, { x: 720, y: 450 })
 
   const mobile = clampMarkerPosition(0.01, 0.5, 390, 844)
-  assert.ok(mobile.x >= 72 && mobile.x <= 390 - 72, `expected mobile x in safe range, got ${mobile.x}`)
+  assert.ok(mobile.x >= 108 && mobile.x <= 390 - 108, `expected mobile x in safe range for wide badges, got ${mobile.x}`)
 
   const tiny = clampMarkerPosition(0.5, 0.5, 100, 100)
   assert.equal(tiny.x, 50)

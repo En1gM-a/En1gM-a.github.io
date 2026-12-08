@@ -557,6 +557,7 @@ export function ParticlePortrait({ src, active, instant = false }: { src: string
     const pause = () => {
       running = false
       cancelAnimationFrame(raf)
+      prevPointer.set(-1, -1)
       if (lastSwishSent !== 0) {
         swishLevel = 0
         lastSwishSent = 0

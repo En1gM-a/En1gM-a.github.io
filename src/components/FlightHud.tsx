@@ -567,7 +567,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
                   }}
                 />
               </span>
-              <span className="flex items-center gap-1.5 rounded-full border border-white/15 bg-void/86 px-2.5 py-0.5 font-mono text-[10px] tracking-[0.14em] text-ink uppercase">
+              <span className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-void/86 px-2.5 py-0.5 font-mono text-[10px] tracking-[0.14em] text-ink uppercase">
                 <span style={{ color: lm.accent }}>[{lm.hotkey}]</span>
                 <span>{lm.label}</span>
                 <span

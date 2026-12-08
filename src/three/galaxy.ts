@@ -660,7 +660,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
   worldScene.add(skyDome)
 
   // Distant baked spiral galaxies floating in deep 3D parallax beyond the outer rim
-  const distantGalaxies: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; alpha: number }[] = []
+  const distantGalaxies: { mat: THREE.ShaderMaterial; alpha: number }[] = []
   const distantGeo = new THREE.PlaneGeometry(1, 1)
   const pathCenter = new THREE.Vector3(0, 4, 4)
   for (let i = 0; i < distantSpecs.length; i++) {
@@ -689,7 +689,7 @@ export function createGalaxy(host: HTMLElement, { reduce, mobile, onSuit, onCont
     mesh.rotateZ(spec.roll)
     mesh.renderOrder = -5
     worldScene.add(mesh)
-    distantGalaxies.push({ mesh, mat, alpha: spec.alpha })
+    distantGalaxies.push({ mat, alpha: spec.alpha })
   }
 
   const galaxyMat = new THREE.ShaderMaterial({

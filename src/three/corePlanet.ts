@@ -269,23 +269,27 @@ export function mountCorePlanet(container: HTMLElement, { reduce }: { reduce: bo
     ringMat.uniforms.uPulse.value = fx.pulse
   }
 
+  let elapsed = 0
+  let last = performance.now()
+  let running = false
+  let onScreen = false
+  let disposed = false
+
   const resize = () => {
     const w = Math.max(1, container.clientWidth)
     const h = Math.max(1, container.clientHeight)
     renderer.setSize(w, h, false)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
-    if (reduce) renderer.render(scene, camera)
+    // Re-paint immediately when idle/paused so a viewport resize while offscreen never leaves a cleared blank buffer
+    if (!running && !disposed) {
+      syncColors()
+      renderer.render(scene, camera)
+    }
   }
   const ro = new ResizeObserver(resize)
   ro.observe(container)
   resize()
-
-  let elapsed = 0
-  let last = performance.now()
-  let running = false
-  let onScreen = false
-  let disposed = false
 
   const frame = (now: number) => {
     if (disposed) return

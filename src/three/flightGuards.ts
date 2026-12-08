@@ -143,11 +143,11 @@ export function clampMarkerPosition(
   normY: number,
   width: number,
   height: number,
-  padX = 88,
+  padX = 112,
   padTop = 74,
   padBottom = 96,
 ): { x: number; y: number } {
-  const safeX = Math.min(padX, width * 0.25)
+  const safeX = Math.min(padX, width * 0.3)
   const safeTop = Math.min(padTop, height * 0.35)
   const safeBottom = Math.min(padBottom, height * 0.35)
   const x = Math.min(width - safeX, Math.max(safeX, normX * width))
