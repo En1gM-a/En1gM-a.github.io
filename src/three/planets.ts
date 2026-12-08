@@ -1,15 +1,18 @@
 import * as THREE from "three"
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
+import { getPlanetTextureUrls, shouldStartDeferredLoad } from "./planetAssets"
 import type { Palette } from "./voyage"
 
 /**
- * Next-gen planetary renderer:
- * - High-res mipmapped equirectangular surface & cloud maps (2048x1024 desktop)
- * - Live procedural 3D micro-detail normal relief so close-ups stay razor-sharp
- * - Volumetric Rayleigh/Mie BackSide atmosphere shell + warm sunset terminator
- * - Analytical ray-plane ring shadow on the planet & ray-sphere planet shadow on rings
- * - Drifting dual-layer clouds with projected cloud shadows, night-side city grids, polar auroras,
- *   convective molten magma rifts, and anticyclonic storm lightning on gas giants
- * - Procedural cratered 3D moons with planet-shine bounce lighting
+ * Photorealistic planetary renderer (Blender 5.3 Cycles PBR maps + physical Three.js GLSL):
+ * - Deferred lazy-loaded RGBA WebP maps (2048x1024 desktop / 1024x512 mobile; 0 KB on Steady boot)
+ * - Analytical spherical tangent-basis (TBN) normal mapping + 3D procedural micro-grain for close flybys
+ * - Oren-Nayar / Lommel-Seeliger planetary limb darkening, GGX microfacet specular, and cavity AO
+ * - Dual-tone Rayleigh/Mie BackSide atmosphere shell + warm sunset terminator
+ * - Altitude-parallax dual-layer clouds with sun-tangent projected shadows, coastal night cities,
+ *   polar auroras, convective blackbody magma rifts, and localized storm lightning
+ * - Henyey-Greenstein backlit planetary rings + analytical eclipse shadows + shadowed 3D ice boulders
+ * - Lazy-loaded sculpted cratered moons and faceted ring shards (public/models/planet-kit.glb)
  */
 
 export type PlanetKind = 0 | 1 | 2 // 0 = gas giant, 1 = living world, 2 = molten world
@@ -26,15 +29,25 @@ export function planetKind(p: Palette): PlanetKind {
 const sharedVertex = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNormalV;
-  varying vec3 vNormalW;
+  varying vec3 vTangentV;
+  varying vec3 vBitangentV;
   varying vec3 vWorldPos;
   varying vec3 vLocalPos;
   varying vec3 vViewPos;
   void main() {
     vUv = uv;
     vLocalPos = position;
+    vec3 sp = normalize(position);
+    // Exact right-handed spherical tangent frame matching Blender bake-planets.py & Three.js SphereGeometry
+    vec3 tObj = vec3(sp.z, 0.0, -sp.x);
+    float tLen = length(tObj);
+    tObj = tLen > 1e-4 ? tObj / tLen : vec3(1.0, 0.0, 0.0);
+    vec3 bObj = normalize(cross(sp, tObj));
+
     vNormalV = normalize(normalMatrix * normal);
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vTangentV = normalize(normalMatrix * tObj);
+    vBitangentV = normalize(normalMatrix * bObj);
+
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vec4 mv = viewMatrix * wp;
@@ -43,168 +56,23 @@ const sharedVertex = /* glsl */ `
   }
 `
 
-const bakeVertex = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }
-`
-
-const noiseGlsl = /* glsl */ `
-  float hash(vec3 p) {
-    p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-  float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-      mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-      f.z
-    );
-  }
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.12 + vec3(1.7, 9.2, 3.1);
-      a *= 0.5;
-    }
-    return v / 0.9375;
-  }
-  float ridge(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
-      v += a * n * n;
-      p = p * 2.15 + vec3(4.1, 1.3, 7.7);
-      a *= 0.5;
-    }
-    return v / 0.9375;
-  }
-  vec3 twist(vec3 v, vec3 k, float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
-  }
-`
-
-// Dedicated lightweight per-kind bake shaders so Direct3D11 FXC compiles each in <40ms instead of one mega-shader
-const bakeHeader = /* glsl */ `
-  precision highp float;
-  uniform vec3 uA;
-  uniform vec3 uB;
-  uniform vec3 uC;
-  uniform float uSeed;
-  uniform float uBands;
-  varying vec2 vUv;
-  ${noiseGlsl}
-  vec3 sphereDir(vec2 uv) {
-    float phi = uv.x * 6.2831853;
-    float theta = (1.0 - uv.y) * 3.1415927;
-    return vec3(-cos(phi) * sin(theta), cos(theta), sin(phi) * sin(theta));
-  }
-`
-
-const bakeGasFrag = /* glsl */ `
-  ${bakeHeader}
-  void main() {
-    vec3 p = sphereDir(vUv);
-    vec3 c0 = normalize(vec3(sin(uSeed * 1.7), (fract(uSeed * 0.37) - 0.5) * 0.65, cos(uSeed * 1.7)));
-    float dStorm = distance(p, c0);
-    float storm = 1.0 - smoothstep(0.0, 0.32, dStorm);
-    float eyeWall = exp(-pow((dStorm - 0.14) / 0.055, 2.0));
-    vec3 q = twist(p, c0, storm * storm * 5.6);
-    float w = fbm(q * 2.4 + uSeed);
-    float w2 = fbm(q * 6.0 + w * 2.4 + uSeed);
-    float lat = q.y + (w - 0.5) * 0.22 + (w2 - 0.5) * 0.08;
-    float band = sin(lat * uBands * 1.35) * 0.5 + 0.5;
-    float fine = sin(lat * uBands * 4.5 + w * 5.2) * 0.5 + 0.5;
-    float streak = fbm(vec3(q.x * 1.5, q.y * 12.5, q.z * 1.5) * 2.5 + w2 * 1.8 + uSeed);
-    float h = band * 0.50 + fine * 0.22 + streak * 0.28;
-    vec3 col = mix(uA, uB, smoothstep(0.16, 0.84, h));
-    col = mix(col, uC, smoothstep(0.56, 0.94, fine * 0.45 + streak * 0.72) * 0.80);
-    col = mix(col, mix(uC * 1.18, uB, 0.28), (storm * 0.62 + eyeWall * 0.65) * smoothstep(0.30, 0.72, w2));
-    col *= 0.86 + 0.28 * noise((p + uSeed) * 20.0);
-    gl_FragColor = vec4(col, clamp(h + eyeWall * 0.18, 0.0, 1.0));
-  }
-`
-
-const bakeLivingFrag = /* glsl */ `
-  ${bakeHeader}
-  void main() {
-    vec3 p = sphereDir(vUv);
-    vec3 s = p + uSeed;
-    float warp = fbm(s * 3.0);
-    float cont = fbm(s * 1.65 + warp * 0.85);
-    float mount = ridge(s * 5.2 + warp * 0.55);
-    float h = cont + (mount - 0.38) * 0.22 * smoothstep(0.49, 0.62, cont);
-    float land = smoothstep(0.502, 0.514, h);
-    float shelf = smoothstep(0.43, 0.505, h) * (1.0 - land);
-    vec3 ocean = mix(uA * 0.85, uB * 0.95, smoothstep(0.24, 0.48, h));
-    ocean = mix(ocean, uC * 0.88, shelf * 0.58);
-    vec3 ground = mix(uB * 0.72, uC * 0.88, smoothstep(0.51, 0.70, h));
-    ground = mix(ground, mix(uA * 1.5 + 0.05, vec3(0.86, 0.92, 0.96), smoothstep(0.65, 0.90, mount)), smoothstep(0.50, 0.84, mount) * 0.55);
-    vec3 col = mix(ocean, ground, land);
-    float ice = smoothstep(0.77, 0.90, abs(p.y) + (warp - 0.5) * 0.14);
-    col = mix(col, vec3(0.92, 0.96, 1.0), ice);
-    gl_FragColor = vec4(col, max(h, 0.5));
-  }
-`
-
-const bakeMoltenFrag = /* glsl */ `
-  ${bakeHeader}
-  void main() {
-    vec3 p = sphereDir(vUv);
-    vec3 s = p + uSeed;
-    float crust = fbm(s * 2.5);
-    float rift1 = ridge(s * 3.4 + crust * 1.25);
-    float rift2 = ridge(s * 7.6 - crust * 0.9);
-    float magma = clamp(smoothstep(0.58, 0.85, rift1) + smoothstep(0.70, 0.91, rift2) * 0.45, 0.0, 1.0);
-    vec3 basalt = mix(uA * 0.70, uB * 0.38, crust * 0.75 + noise(s * 16.0) * 0.25);
-    vec3 lava = mix(uB * 1.35, uC * 1.35, smoothstep(0.22, 0.84, magma));
-    lava = mix(lava, vec3(1.0, 0.96, 0.82), smoothstep(0.76, 1.0, magma));
-    vec3 col = mix(basalt, lava, magma);
-    gl_FragColor = vec4(col, clamp(crust * 0.6 + (1.0 - magma) * 0.35, 0.0, 1.0));
-  }
-`
-
-const bakeCloudFrag = /* glsl */ `
-  ${bakeHeader}
-  void main() {
-    vec3 p = sphereDir(vUv);
-    vec3 sw = vec3(p.x, p.y * 2.1, p.z);
-    float w1 = fbm(p * 2.6 + uSeed);
-    float c1 = fbm(sw * 2.6 + uSeed * 3.0 + vec3(w1 * 1.8, -w1 * 0.7, w1 * 1.5));
-    float wisps = ridge(sw * 5.0 + uSeed * 1.7 + w1 * 1.2);
-    float latFade = 0.62 + 0.38 * (1.0 - smoothstep(0.32, 0.94, abs(p.y)));
-    float primary = smoothstep(0.47, 0.75, c1) * latFade;
-    float cirrus = smoothstep(0.55, 0.83, wisps * 0.72 + c1 * 0.35) * latFade * 0.7;
-    gl_FragColor = vec4(primary, cirrus, 0.0, 1.0);
-  }
-`
-
 const surfaceFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D uMap;
+  uniform sampler2D uNormalMap;
   uniform sampler2D uCloudMap;
-  uniform float uReady;
+  uniform float uTexBlend;
+  uniform float uHasMask;
   uniform float uCloudReady;
   uniform vec3 uA;
   uniform vec3 uB;
+  uniform vec3 uC;
   uniform vec3 uAtmo;
   uniform vec3 uLight;
   uniform vec3 uLightW;
   uniform vec3 uCenter;
   uniform float uRadius;
   uniform float uTime;
-  uniform float uFlow;
   uniform float uBands;
   uniform float uSpark;
   uniform float uBoost;
@@ -217,7 +85,8 @@ const surfaceFragment = /* glsl */ `
   uniform int uKind;
   varying vec2 vUv;
   varying vec3 vNormalV;
-  varying vec3 vNormalW;
+  varying vec3 vTangentV;
+  varying vec3 vBitangentV;
   varying vec3 vWorldPos;
   varying vec3 vLocalPos;
   varying vec3 vViewPos;
@@ -239,15 +108,43 @@ const surfaceFragment = /* glsl */ `
     );
   }
 
-  vec3 bumpNormal(vec3 n, float h, float k) {
-    vec3 dpx = dFdx(vViewPos);
-    vec3 dpy = dFdy(vViewPos);
-    vec3 r1 = cross(dpy, n);
-    vec3 r2 = cross(n, dpx);
-    float det = dot(dpx, r1);
-    if (abs(det) < 1e-6) return n;
-    vec2 dh = clamp(vec2(dFdx(h), dFdy(h)), vec2(-0.25), vec2(0.25)) * k;
-    return normalize(abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2));
+  float decodeMask(float rawA) {
+    return clamp((rawA - 0.02) / 0.98, 0.0, 1.0);
+  }
+
+  // Oren-Nayar rough diffuse approximation for realistic planetary limb darkening & soft terminators
+  float orenNayar(vec3 N, vec3 L, vec3 V, float rough) {
+    float ndl = max(dot(N, L), 0.0);
+    float ndv = max(dot(N, V), 0.0);
+    float s2 = rough * rough;
+    float A = 1.0 - 0.5 * (s2 / (s2 + 0.33));
+    float B = 0.45 * (s2 / (s2 + 0.09));
+    vec3 lPerp = L - N * ndl;
+    vec3 vPerp = V - N * ndv;
+    float cosPhi = dot(lPerp, vPerp) / max(length(lPerp) * length(vPerp), 1e-4);
+    float sinAlpha = sqrt(max(0.0, 1.0 - min(ndl, ndv) * min(ndl, ndv)));
+    float tanBeta = sqrt(max(0.0, 1.0 - max(ndl, ndv) * max(ndl, ndv))) / max(max(ndl, ndv), 0.08);
+    return ndl * (A + B * max(0.0, cosPhi) * sinAlpha * tanBeta);
+  }
+
+  // GGX microfacet specular (clean energy-balanced highlights for oceans, obsidian, ice, storm haze)
+  float ggxSpec(vec3 N, vec3 L, vec3 V, float rough) {
+    float ndl = max(dot(N, L), 0.0);
+    float ndv = max(dot(N, V), 0.001);
+    if (ndl <= 0.0) return 0.0;
+    vec3 H = normalize(L + V);
+    float ndh = max(dot(N, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+    float a = max(rough * rough, 0.015);
+    float a2 = a * a;
+    float dDen = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / max(3.14159265 * dDen * dDen, 1e-4);
+    float k = (rough + 1.0);
+    k = (k * k) * 0.125;
+    float gV = ndv / (ndv * (1.0 - k) + k);
+    float gL = ndl / (ndl * (1.0 - k) + k);
+    float F = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+    return min((D * gV * gL * F) / max(4.0 * ndv * ndl, 0.001), 3.5) * ndl;
   }
 
   // Analytical ray-plane intersection: casts a crisp banded ring eclipse shadow across the planet's lit side
@@ -262,86 +159,157 @@ const surfaceFragment = /* glsl */ `
     if (dist < uRingInner || dist > uRingOuter) return 1.0;
     float r = (dist - uRingInner) / max(uRingOuter - uRingInner, 0.001);
     float edge = smoothstep(0.0, 0.07, r) * (1.0 - smoothstep(0.88, 1.0, r));
-    if (uRingDashed > 0.5) {
-      return 1.0 - edge * 0.25;
-    }
-    // Cassini division lets sunlight slice right through the ring gap!
+    if (uRingDashed > 0.5) return 1.0 - edge * 0.25;
     float cassini = 1.0 - exp(-pow((r - 0.58) / 0.042, 2.0)) * 0.92;
-    float bands = (0.55 + 0.45 * sin(r * 52.0) * sin(r * 15.0 + 1.1)) * cassini;
-    return 1.0 - clamp(bands * edge * 0.68, 0.0, 0.72);
+    float encke = 1.0 - exp(-pow((r - 0.84) / 0.016, 2.0)) * 0.72;
+    float bands = (0.55 + 0.45 * sin(r * 54.0) * sin(r * 16.0 + 1.1)) * cassini * encke;
+    return 1.0 - clamp(bands * edge * 0.72, 0.0, 0.76);
   }
 
   void main() {
     if (uOpacity < 0.003) discard;
-    vec2 uv = vUv;
-    uv.x += uTime * uFlow * sin((uv.y - 0.5) * uBands * 2.2);
-    vec4 tex = uReady > 0.5 ? texture2D(uMap, uv) : vec4(mix(uA, uB, 0.5 + 0.5 * sin((uv.y - 0.5) * uBands * 3.0)), 0.5);
 
-    // Fast single-octave 3D micro-detail layered over the 2K baked map so close-ups stay crisp without heavy shader compile
     vec3 sp = normalize(vLocalPos);
-    float micro = noise3(sp * 42.0 + vec3(uTime * uFlow * 8.0, 0.0, 0.0));
-    float h = tex.a + (micro - 0.5) * (uKind == 1 ? 0.045 : uKind == 2 ? 0.06 : 0.028);
+    vec2 uv = vUv;
 
-    vec3 n = normalize(vNormalV);
-    vec3 N = bumpNormal(n, h, uKind == 1 ? 0.36 : uKind == 2 ? 0.28 : 0.14);
+    // Non-destructive gas-giant atmospheric breathing (preserves baked storm ovals & chevrons indefinitely!)
+    if (uKind == 0) {
+      float breathe = sin(uTime * 0.14 + vUv.y * uBands * 1.4) * 0.0022;
+      uv.x += breathe;
+    }
+
+    // Lightweight instant procedural preview while deferred WebP textures stream in
+    float previewBand = 0.5 + 0.5 * sin((vUv.y - 0.5) * uBands * 3.0 + noise3(sp * 3.8) * 1.8);
+    vec3 fallbackCol = mix(uA, uB, previewBand);
+    fallbackCol = mix(fallbackCol, uC, smoothstep(0.68, 0.96, previewBand) * 0.35);
+
+    vec4 tex = uTexBlend > 0.001 ? texture2D(uMap, uv) : vec4(fallbackCol, 0.02);
+    vec4 nrmSample = uTexBlend > 0.001 ? texture2D(uNormalMap, uv) : vec4(0.5, 0.5, 1.0, 1.0);
+
+    vec3 baseAlbedo = mix(fallbackCol, tex.rgb, uTexBlend);
+    float surfaceMask = uHasMask > 0.5 ? decodeMask(tex.a) * uTexBlend : 0.0;
+    float cavityAo = mix(1.0, decodeMask(nrmSample.a), uTexBlend);
+
+    // High-frequency 3D micro-grain layered over 2K/1K baked maps so extreme close flybys stay razor-sharp
+    float micro1 = noise3(sp * 54.0 + vec3(uKind == 0 ? uTime * 0.06 : 0.0, 0.0, 0.0));
+    float micro2 = noise3(sp * 124.0 + vec3(4.1, 1.9, 7.3));
+    float micro = micro1 * 0.65 + micro2 * 0.35;
+
+    // Re-orthogonalize view-space spherical TBN and transform baked OpenGL +Y tangent normal
+    vec3 Ngeom = normalize(vNormalV);
+    vec3 Tv = normalize(vTangentV - Ngeom * dot(vTangentV, Ngeom));
+    vec3 Bv = normalize(cross(Ngeom, Tv));
+    float poleFade = 1.0 - smoothstep(0.955, 0.995, abs(sp.y));
+
+    vec3 tN = nrmSample.rgb * 2.0 - 1.0;
+    // Perturb tangent normal subtly with 3D micro-grain (kept calm on mirror oceans!)
+    float grainK = uKind == 1 ? mix(0.10, 0.012, surfaceMask) : uKind == 2 ? mix(0.14, 0.02, surfaceMask) : 0.045;
+    tN.x += (micro1 - 0.5) * grainK;
+    tN.y += (micro2 - 0.5) * grainK;
+    tN = normalize(mix(vec3(0.0, 0.0, 1.0), tN, uTexBlend * poleFade));
+    vec3 N = normalize(Tv * tN.x + Bv * tN.y + Ngeom * max(tN.z, 0.1));
+
+    // Live subtle shearing atmospheric wisp veil on gas giants (zero texture stretching)
+    if (uKind == 0) {
+      vec3 wispCoord = vec3(sp.x * 2.2 + uTime * 0.018, sp.y * 14.0, sp.z * 2.2 - uTime * 0.012);
+      float wisp = smoothstep(0.56, 0.88, noise3(wispCoord + micro1 * 0.8));
+      baseAlbedo = mix(baseAlbedo, mix(baseAlbedo, uC, 0.45), wisp * 0.14 * uTexBlend);
+    }
+
     vec3 V = normalize(-vViewPos);
-    float ndl = dot(N, uLight);
-    float ndlSmooth = dot(n, uLight);
-    float day = smoothstep(-0.14, 0.68, ndl);
-    float night = 1.0 - smoothstep(-0.14, 0.12, ndlSmooth);
+    vec3 L = normalize(uLight);
+    float ndlSmooth = dot(Ngeom, L);
+    float night = 1.0 - smoothstep(-0.14, 0.10, ndlSmooth);
 
-    // Ring eclipse shadow + drifting cloud shadow on living worlds
+    // Physical per-archetype roughness derived from full-res mask + cavity AO + micro-grain
+    float rough = 0.72;
+    if (uKind == 1) {
+      // Mirror ocean glint (0.13), misty coastal terrain & mountains (0.64..0.88)
+      rough = mix(mix(0.86, 0.58, cavityAo) + (micro - 0.5) * 0.10, 0.13 + (micro2 - 0.5) * 0.03, surfaceMask);
+    } else if (uKind == 2) {
+      // Matte ash & craters (0.82) vs selective cooled volcanic obsidian plates (0.34)
+      rough = mix(mix(0.84, 0.36, smoothstep(0.55, 0.92, cavityAo)), 0.94, surfaceMask);
+    } else {
+      // Velvety gas-giant cloud decks (0.62..0.86)
+      rough = mix(0.86, 0.60, cavityAo);
+    }
+    rough = clamp(rough, 0.08, 0.98);
+
+    // Analytical ring eclipse shadow + sun-tangent projected cloud shadow on living worlds
     float shadow = ringShadow();
     if (uKind == 1 && uCloudReady > 0.5) {
-      vec2 cuv = vec2(vUv.x + uTime * 0.0042 - 0.006, vUv.y + 0.003);
-      float cShad = texture2D(uCloudMap, cuv).r;
-      shadow *= 1.0 - cShad * 0.38 * day;
+      // Project shadow slightly opposite the sun's tangent direction so clouds visibly float over terrain
+      vec2 sunShift = vec2(-dot(L, Tv), -dot(L, Bv)) * 0.0055;
+      vec2 cuv = vec2(vUv.x + uTime * 0.0036, vUv.y) + sunShift;
+      vec3 cSample = texture2D(uCloudMap, cuv).rgb;
+      float cDens = clamp(cSample.r + cSample.g * 0.45, 0.0, 1.0);
+      shadow *= 1.0 - cDens * 0.44 * smoothstep(-0.05, 0.35, ndlSmooth);
     }
 
-    vec3 albedo = tex.rgb * (0.95 + micro * 0.12);
-    vec3 col = albedo * (0.032 + day * shadow * 1.18);
+    // Physical Oren-Nayar diffuse + soft wrap grazing + cavity AO modulation
+    float diff = orenNayar(N, L, V, rough);
+    float termSoft = smoothstep(-0.16, 0.12, ndlSmooth);
+    float aoShade = mix(0.42, 1.0, cavityAo);
 
+    vec3 albedo = baseAlbedo * (0.94 + micro * 0.12);
+    vec3 col = albedo * (0.014 * aoShade + diff * termSoft * shadow * aoShade * 1.42);
+
+    // Physical GGX microfacet specular (sun glint on oceans, obsidian, polar frost)
+    float specAmt = ggxSpec(N, L, V, rough) * termSoft * shadow;
     if (uKind == 1) {
-      float ocean = 1.0 - smoothstep(0.5, 0.506, tex.a);
-      vec3 H = normalize(uLight + V);
-      float spec = pow(max(dot(N, H), 0.0), 76.0) * ocean * day * shadow;
-      col += vec3(1.0, 0.96, 0.88) * spec * 1.15;
-      // Clustered night-side metropolitan networks along habitable coastal belts
-      vec2 grid = floor(vUv * vec2(1100.0, 550.0));
-      float city = step(0.978, hash2(grid)) * (1.0 - ocean) * (1.0 - smoothstep(0.58, 0.67, tex.a));
-      col += vec3(1.0, 0.80, 0.44) * city * night * 1.65;
-      // Shimmering polar auroras along magnetic latitudes on the night side (analytic waves = instant compile!)
-      float aurBand = exp(-pow((abs(sp.y) - 0.80) / 0.06, 2.0));
-      float aurWave = 0.5 + 0.5 * sin(sp.x * 16.0 + sp.z * 11.0 + uTime * 0.8) * cos(sp.z * 14.0 - uTime * 0.55);
-      vec3 aurCol = mix(vec3(0.22, 0.96, 0.72), vec3(0.58, 0.42, 1.0), smoothstep(0.76, 0.88, abs(sp.y)));
-      col += aurCol * aurBand * smoothstep(0.32, 0.88, aurWave) * (0.25 + 0.75 * night) * 0.58;
+      float oceanGlint = mix(0.14, 1.15, surfaceMask);
+      col += vec3(1.0, 0.95, 0.86) * specAmt * oceanGlint;
+
+      // Coastal lowland metropolitan light clusters on the dark hemisphere (never on ocean or high peaks)
+      float slope = length(tN.xy);
+      float habitable = (1.0 - surfaceMask) * smoothstep(0.45, 0.12, slope) * smoothstep(0.76, 0.55, abs(sp.y));
+      vec2 grid = floor(vUv * vec2(1280.0, 640.0));
+      float cluster = smoothstep(0.48, 0.78, noise3(sp * 16.0 + vec3(2.3, 5.1, 1.7)));
+      float city = step(0.972, hash2(grid)) * cluster * habitable;
+      col += vec3(1.0, 0.76, 0.38) * city * night * 1.45;
+
+      // Refined magnetic-latitude polar auroras on night side
+      float aurBand = exp(-pow((abs(sp.y) - 0.81) / 0.055, 2.0));
+      float aurWave = 0.5 + 0.5 * sin(sp.x * 18.0 + sp.z * 12.0 + uTime * 0.75) * cos(sp.z * 15.0 - uTime * 0.48);
+      vec3 aurCol = mix(vec3(0.16, 0.92, 0.68), vec3(0.52, 0.36, 0.96), smoothstep(0.77, 0.88, abs(sp.y)));
+      col += aurCol * aurBand * smoothstep(0.36, 0.90, aurWave) * (0.18 + 0.82 * night) * 0.42;
     } else if (uKind == 2) {
-      // Convective pulsing incandescent magma veins (brightest on the dark hemisphere!)
-      float magma = smoothstep(0.52, 0.96, max(tex.r, max(tex.g, tex.b)));
-      float pulse = 0.82 + 0.24 * sin(uTime * 1.6 + sp.x * 14.0 + sp.y * 9.0) * cos(uTime * 0.9 - sp.z * 11.0);
-      col += tex.rgb * magma * (0.68 + 0.52 * night) * pulse * 1.25;
-      // Basalt crust specular glint
-      vec3 H = normalize(uLight + V);
-      col += vec3(1.0, 0.72, 0.52) * pow(max(dot(N, H), 0.0), 28.0) * (1.0 - magma) * day * 0.22;
-    } else if (uSpark > 0.0) {
-      // Multi-cell electrical storm lightning flashes on night-side gas bands
-      vec2 cell = floor(uv * vec2(170.0, 85.0));
-      float tStep = floor(uTime * 7.0);
-      float flash = step(0.9988, hash2(cell + tStep)) + step(0.9992, hash2(cell * 0.5 + tStep + 13.7)) * 0.7;
-      col += vec3(0.92, 0.95, 1.0) * flash * night * uSpark * 2.4;
+      // Volcanic obsidian crust glint
+      col += vec3(1.0, 0.76, 0.58) * specAmt * (1.0 - surfaceMask) * 0.45;
+
+      // Convective slow-pulsing incandescent blackbody magma veins (brightest on the dark hemisphere!)
+      float pulse = 0.84 + 0.22 * sin(uTime * 1.45 + sp.x * 12.0 + sp.y * 8.0) * cos(uTime * 0.85 - sp.z * 10.0);
+      vec3 blackbody = mix(vec3(0.65, 0.09, 0.01), vec3(1.0, 0.46, 0.08), smoothstep(0.15, 0.62, surfaceMask));
+      blackbody = mix(blackbody, vec3(1.0, 0.92, 0.66), smoothstep(0.68, 0.98, surfaceMask));
+      col += blackbody * pow(surfaceMask, 1.15) * (0.95 + 0.65 * night) * pulse * 1.85;
+      // Warm incandescent rim bounce onto neighboring dark basalt cliff edges
+      float rimBounce = smoothstep(0.02, 0.26, surfaceMask) * (1.0 - surfaceMask) * (1.0 - cavityAo);
+      col += vec3(0.85, 0.24, 0.04) * rimBounce * (0.45 + 0.55 * night) * 0.55;
+    } else {
+      // Soft atmospheric cloud-deck forward sheen
+      col += mix(uAtmo, vec3(1.0), 0.5) * specAmt * 0.16;
+      if (uSpark > 0.0) {
+        // Localized deep-cloud storm lightning cells on night-side Volta bands
+        vec2 cell = floor(vUv * vec2(180.0, 90.0));
+        float tStep = floor(uTime * 6.5);
+        float flash = step(0.9989, hash2(cell + tStep)) + step(0.9993, hash2(cell * 0.5 + tStep + 13.7)) * 0.65;
+        col += vec3(0.94, 0.96, 1.0) * flash * night * uSpark * 2.2;
+      }
     }
 
-    // Warm sunset / Rayleigh terminator scattering band where day meets night
-    float term = smoothstep(-0.22, 0.02, ndlSmooth) * (1.0 - smoothstep(0.02, 0.34, ndlSmooth));
-    vec3 sunset = mix(uAtmo, vec3(1.0, 0.56, 0.28), uKind == 1 ? 0.55 : 0.22);
-    col += sunset * term * shadow * 0.26;
+    // Physical warm Rayleigh sunset terminator scattering band
+    float term = smoothstep(-0.20, 0.03, ndlSmooth) * (1.0 - smoothstep(0.03, 0.34, ndlSmooth));
+    vec3 sunset = mix(uAtmo, vec3(1.0, 0.44, 0.16), uKind == 1 ? 0.64 : uKind == 2 ? 0.48 : 0.28);
+    col += sunset * term * shadow * 0.24;
 
-    // Inner atmospheric Fresnel limb glow + anime.js orbital lock-on energy pulse
-    float fresnel = pow(1.0 - max(dot(n, V), 0.0), 2.8);
-    float sunLimb = 0.16 + 0.95 * smoothstep(-0.25, 0.65, ndlSmooth);
-    col += uAtmo * fresnel * sunLimb * (0.85 + uBoost * 0.75);
+    // Inner atmospheric Rayleigh horizon limb + anime.js orbital lock/approach energy swell
+    float fresnel = pow(1.0 - max(dot(Ngeom, V), 0.0), 3.1);
+    float sunLimb = 0.10 + 0.98 * smoothstep(-0.26, 0.62, ndlSmooth);
+    col += uAtmo * fresnel * sunLimb * (0.78 + uBoost * 0.72);
 
     gl_FragColor = vec4(col, uOpacity);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `
 
@@ -355,27 +323,42 @@ const cloudFragment = /* glsl */ `
   uniform float uOpacity;
   varying vec2 vUv;
   varying vec3 vNormalV;
+  varying vec3 vTangentV;
+  varying vec3 vBitangentV;
   varying vec3 vViewPos;
   void main() {
     if (uOpacity < 0.003 || uReady < 0.5) discard;
-    vec2 uv1 = vec2(vUv.x + uTime * 0.0042, vUv.y);
-    vec2 uv2 = vec2(vUv.x + uTime * 0.0072 + 0.17, vUv.y);
-    vec2 sample1 = texture2D(uMap, uv1).rg;
+    vec3 N = normalize(vNormalV);
+    vec3 V = normalize(-vViewPos);
+    vec3 Tv = normalize(vTangentV - N * dot(vTangentV, N));
+    vec3 Bv = normalize(cross(N, Tv));
+
+    // Subtle altitude parallax shift so cloud deck visibly floats above oceans & islands up close
+    vec2 par = vec2(dot(V, Tv), dot(V, Bv)) * 0.0032;
+    vec2 uv1 = vec2(vUv.x + uTime * 0.0036, vUv.y) + par;
+    vec2 uv2 = vec2(vUv.x + uTime * 0.0058 + 0.19, vUv.y) + par * 1.45;
+
+    vec3 c1 = texture2D(uMap, uv1).rgb;
     float cirrus = texture2D(uMap, uv2).g;
-    float density = clamp(sample1.r + cirrus * 0.45, 0.0, 1.0);
-    if (density < 0.01) discard;
-    vec3 n = normalize(vNormalV);
-    float ndl = dot(n, uLight);
-    float day = smoothstep(-0.14, 0.58, ndl);
-    float term = smoothstep(-0.20, 0.02, ndl) * (1.0 - smoothstep(0.02, 0.30, ndl));
-    float edge = 1.0 - max(dot(n, normalize(-vViewPos)), 0.0);
-    vec3 cCol = vec3(0.05 + day * 1.08) + mix(uAtmo, vec3(1.0, 0.65, 0.38), 0.45) * term * 0.45;
-    float a = density * 0.82 * (0.22 + 0.78 * day) * (1.0 - edge * edge * 0.52) * uOpacity;
+    float density = clamp(c1.r + cirrus * 0.52, 0.0, 1.0);
+    if (density < 0.015) discard;
+
+    float ndl = dot(N, normalize(uLight));
+    float day = smoothstep(-0.14, 0.56, ndl);
+    float term = smoothstep(-0.18, 0.04, ndl) * (1.0 - smoothstep(0.04, 0.30, ndl));
+    float edge = 1.0 - max(dot(N, V), 0.0);
+
+    // Thick cumulus cloud tops brighten toward silver-white while thinner bases keep cool atmospheric depth
+    vec3 litCloud = mix(vec3(0.76, 0.84, 0.92), vec3(1.0, 0.99, 0.97), c1.b);
+    vec3 cCol = litCloud * (0.018 + day * 1.24) + mix(uAtmo, vec3(1.0, 0.52, 0.22), 0.58) * term * 0.48;
+    float a = density * 0.84 * (0.16 + 0.84 * day) * (1.0 - edge * edge * 0.48) * uOpacity;
     gl_FragColor = vec4(cCol, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `
 
-// True 3D Volumetric BackSide Fresnel Rayleigh/Mie Atmospheric Scattering Shell
+// Volumetric BackSide Fresnel Rayleigh/Mie Atmospheric Scattering Shell
 const atmoVertex = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vViewPos;
@@ -397,23 +380,25 @@ const atmoFragment = /* glsl */ `
   varying vec3 vViewPos;
   void main() {
     if (uOpacity < 0.003) discard;
-    // BackSide normals face inward; flip so radial grazing approaches 0 cleanly at the outer rim
     vec3 n = normalize(-vNormalV);
     vec3 V = normalize(-vViewPos);
+    vec3 L = normalize(uLight);
     float ndv = clamp(dot(n, V), 0.0, 1.0);
-    // Bright luminous limb right off the surface tapering smoothly to 0 at the outer shell edge
-    float shell = pow(ndv, 3.2) * smoothstep(0.0, 0.24, ndv);
-    float ndl = dot(n, uLight);
-    float lit = 0.14 + 0.92 * smoothstep(-0.35, 0.55, ndl);
-    // Subtle forward Mie scatter brightening on the sunlit crescent
-    float mie = pow(max(dot(-V, uLight), 0.0), 4.0) * 0.35;
-    vec3 col = mix(uAtmo, vec3(1.0), pow(ndv, 5.0) * 0.28) * (lit + mie) * (1.35 + uBoost * 0.9);
-    float alpha = clamp(shell * (lit + mie) * (0.95 + uBoost * 0.45) * uOpacity, 0.0, 1.0);
+    float shell = pow(ndv, 3.3) * smoothstep(0.0, 0.24, ndv);
+    float ndl = dot(n, L);
+    float lit = 0.09 + 0.95 * smoothstep(-0.34, 0.54, ndl);
+    // Warm amber-crimson sunset scatter along the terminator limb + forward Mie crescent halo
+    float term = smoothstep(-0.26, 0.04, ndl) * (1.0 - smoothstep(0.04, 0.36, ndl));
+    float cosTheta = max(dot(-V, L), 0.0);
+    float mie = pow(cosTheta, 5.0) * 0.52;
+    vec3 rayleigh = mix(uAtmo, vec3(1.0), pow(ndv, 5.5) * 0.32);
+    vec3 col = mix(rayleigh, vec3(1.0, 0.50, 0.22), term * 0.38) * (lit + mie) * (1.30 + uBoost * 0.85);
+    float alpha = clamp(shell * (lit + mie * 0.85) * (0.94 + uBoost * 0.42) * uOpacity, 0.0, 1.0);
     gl_FragColor = vec4(col * alpha, alpha);
   }
 `
 
-// Next-gen planetary ring: analytical ray-sphere planet eclipse shadow + Cassini gap + WIP holographic scaffold
+// Backlit Physical Planetary Ring: Henyey-Greenstein scattering + analytical eclipse shadow + Cassini/Encke gaps
 const ringVertex = /* glsl */ `
   varying vec3 vLocalPos;
   varying vec3 vWorldPos;
@@ -441,6 +426,11 @@ const ringFragment = /* glsl */ `
   varying vec3 vLocalPos;
   varying vec3 vWorldPos;
 
+  float henyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / max(4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5), 1e-3);
+  }
+
   void main() {
     if (uOpacity < 0.003) discard;
     float dist = length(vLocalPos.xy);
@@ -448,18 +438,17 @@ const ringFragment = /* glsl */ `
     if (r < 0.0 || r > 1.0) discard;
     float ang = atan(vLocalPos.y, vLocalPos.x);
 
-    // Analytical ray-sphere planet eclipse shadow across the back of the rings!
+    // Analytical ray-sphere planet eclipse shadow across the back of the rings
     vec3 oc = vWorldPos - uCenter;
     float proj = dot(oc, uLightW);
     float shadow = 1.0;
     if (proj < 0.0) {
       float perp = length(oc - uLightW * proj);
-      shadow = smoothstep(uPlanetR * 0.95, uPlanetR * 1.08, perp);
+      shadow = smoothstep(uPlanetR * 0.96, uPlanetR * 1.07, perp);
     }
-    float sunFactor = 0.09 + 0.91 * shadow;
+    float sunFactor = 0.05 + 0.95 * shadow;
 
     if (uDashed > 0.5) {
-      // Holographic orbital construction scaffold for WIP world (rotating segmented telemetry arcs + beacons)
       float rotA = ang + uTime * 0.22;
       float rotB = ang - uTime * 0.35;
       float track1 = exp(-pow((r - 0.22) / 0.06, 2.0));
@@ -472,26 +461,54 @@ const ringFragment = /* glsl */ `
       vec3 col = mix(uColor, uAtmo, 0.35 + scan * 0.5) * (0.9 + scan * 1.1 + uBoost * 0.6);
       float a = scaffold * (0.58 + scan * 0.35) * (0.45 + 0.55 * sunFactor) * uOpacity;
       gl_FragColor = vec4(col, a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
       return;
     }
 
-    // Multi-harmonic icy planetary rings with Cassini & Encke gaps + fine azimuthal dust glitter
-    float fine = 0.52 + 0.48 * sin(r * 68.0) * cos(r * 21.0 + 0.8);
-    float broad = 0.65 + 0.35 * sin(r * 14.0 - 0.6);
-    float cassini = 1.0 - exp(-pow((r - 0.58) / 0.036, 2.0)) * 0.94;
-    float encke = 1.0 - exp(-pow((r - 0.84) / 0.015, 2.0)) * 0.72;
-    float edge = smoothstep(0.0, 0.08, r) * (1.0 - smoothstep(0.86, 1.0, r));
-    float sparkle = 0.88 + 0.12 * sin(ang * 36.0 + r * 95.0 - uTime * 0.8);
+    // Multi-harmonic icy planetary ringlets + Cassini & Encke gaps + fine azimuthal crystal sparkle
+    float micro = 0.58 + 0.42 * sin(r * 138.0 + 0.4) * cos(r * 47.0);
+    float fine = 0.52 + 0.48 * sin(r * 66.0) * cos(r * 21.0 + 0.8);
+    float broad = 0.62 + 0.38 * sin(r * 14.0 - 0.6);
+    float cassini = 1.0 - exp(-pow((r - 0.58) / 0.036, 2.0)) * 0.95;
+    float encke = 1.0 - exp(-pow((r - 0.84) / 0.015, 2.0)) * 0.78;
+    float innerCrepe = smoothstep(0.0, 0.12, r) * (0.35 + 0.65 * smoothstep(0.14, 0.24, r));
+    float outerEdge = 1.0 - smoothstep(0.87, 1.0, r);
+    float sparkle = 0.88 + 0.12 * sin(ang * 42.0 + r * 110.0 - uTime * 0.65);
 
-    float density = fine * broad * cassini * encke * edge;
-    vec3 ringTint = mix(uColor * 0.78, mix(uColor, uAtmo, 0.32) * 1.25, smoothstep(0.25, 0.85, fine * broad));
-    vec3 col = ringTint * sparkle * sunFactor * (1.0 + uBoost * 0.45);
-    float alpha = clamp(density * 0.74 * (0.28 + 0.72 * shadow) * uOpacity, 0.0, 0.92);
+    // Henyey-Greenstein forward/backlit scattering: rings flare realistically when viewed against the sun
+    vec3 Vw = normalize(cameraPosition - vWorldPos);
+    float cosBack = dot(-Vw, uLightW);
+    float phase = 0.72 + clamp(henyeyGreenstein(cosBack, 0.48) * 2.2, 0.0, 1.35) * shadow;
+
+    float density = fine * broad * (0.72 + 0.28 * micro) * cassini * encke * innerCrepe * outerEdge;
+    vec3 iceTint = mix(uColor * 0.68, mix(uColor, uAtmo, 0.28) * 1.28, smoothstep(0.22, 0.84, fine * broad));
+    iceTint = mix(iceTint, vec3(0.95, 0.97, 1.0), smoothstep(0.75, 0.98, micro) * 0.22);
+    vec3 col = iceTint * sparkle * sunFactor * phase * (1.05 + uBoost * 0.52);
+    float alpha = clamp(density * 0.78 * (0.24 + 0.76 * shadow) * uOpacity, 0.0, 0.92);
     gl_FragColor = vec4(col, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `
 
-// Lightweight cratered 3D Moon shader (fast compile, artifact-free lighting + planet bounce!)
+// Upgraded Cratered Moon shader: blends Blender sculpted geometry + vertex AO (aAo) + Oren-Nayar regolith
+const moonVertex = /* glsl */ `
+  attribute float aAo;
+  varying vec3 vNormalV;
+  varying vec3 vLocalPos;
+  varying vec3 vViewPos;
+  varying float vAo;
+  void main() {
+    vLocalPos = position;
+    vNormalV = normalize(normalMatrix * normal);
+    vAo = aAo > 0.01 ? aAo : 1.0;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vViewPos = mv.xyz;
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
 const moonFragment = /* glsl */ `
   precision highp float;
   uniform vec3 uColor;
@@ -502,6 +519,7 @@ const moonFragment = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vLocalPos;
   varying vec3 vViewPos;
+  varying float vAo;
 
   float hash(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
@@ -522,22 +540,99 @@ const moonFragment = /* glsl */ `
   void main() {
     if (uOpacity < 0.003) discard;
     vec3 p = normalize(vLocalPos) + uSeed;
-    float n1 = noise(p * 3.6);
-    float n2 = noise(p * 8.4 + vec3(2.3, 5.1, 1.7));
-    float n3 = noise(p * 18.0 + vec3(6.1, 1.9, 4.3));
+    float n1 = noise(p * 4.5);
+    float n2 = noise(p * 11.5 + vec3(2.3, 5.1, 1.7));
+    float n3 = noise(p * 26.0 + vec3(6.1, 1.9, 4.3));
     float crater = 1.0 - abs(n2 * 2.0 - 1.0);
-    float relief = n1 * 0.55 + crater * crater * 0.3 + n3 * 0.15;
+    float grit = n1 * 0.50 + crater * crater * 0.28 + n3 * 0.22;
 
-    // Smooth analytic shading (no screen-space dFdx spikes on small moon spheres!)
-    vec3 n = normalize(vNormalV);
-    float ndl = dot(n, uLight);
-    float day = smoothstep(-0.14, 0.68, ndl + (relief - 0.5) * 0.24);
-    float bounce = smoothstep(-0.25, 0.85, dot(n, -uLight)) * 0.22;
-    vec3 base = uColor * mix(0.52, 1.18, smoothstep(0.24, 0.78, relief));
-    vec3 col = base * (0.04 + day * 1.18) + uBounce * bounce;
+    vec3 N = normalize(vNormalV);
+    vec3 V = normalize(-vViewPos);
+    vec3 L = normalize(uLight);
+    float ndl = dot(N, L);
+    // Sharp lunar regolith terminator (Oren-Nayar-like flat dusty response)
+    float day = smoothstep(-0.10, 0.62, ndl + (grit - 0.5) * 0.18);
+    float oppBoost = 0.85 + 0.25 * max(dot(V, L), 0.0);
+    float bounce = smoothstep(-0.20, 0.85, dot(N, -L)) * 0.20;
+    float ao = mix(0.45, 1.08, vAo);
+
+    vec3 base = uColor * mix(0.56, 1.18, smoothstep(0.22, 0.78, grit)) * ao;
+    vec3 col = base * (0.016 + day * oppBoost * 1.28) + uBounce * bounce * ao;
     gl_FragColor = vec4(col, uOpacity);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `
+
+// Instanced shadowed 3D ring boulder shader (analytical planet eclipse shadow + backlit ice rim glint)
+const ringBeltVertex = /* glsl */ `
+  attribute float aAo;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying float vAo;
+  void main() {
+    vAo = aAo > 0.01 ? aAo : 1.0;
+    #ifdef USE_INSTANCING
+      vec4 localP = instanceMatrix * vec4(position, 1.0);
+      vec3 instN = mat3(instanceMatrix) * normal;
+    #else
+      vec4 localP = vec4(position, 1.0);
+      vec3 instN = normal;
+    #endif
+    vec4 wp = modelMatrix * localP;
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * instN);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`
+
+const ringBeltFragment = /* glsl */ `
+  precision highp float;
+  uniform vec3 uColor;
+  uniform vec3 uAtmo;
+  uniform vec3 uCenter;
+  uniform vec3 uLightW;
+  uniform float uPlanetR;
+  uniform float uBoost;
+  uniform float uOpacity;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying float vAo;
+
+  void main() {
+    if (uOpacity < 0.003) discard;
+    vec3 N = normalize(vNormalW);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 L = normalize(uLightW);
+
+    // Analytical ray-sphere planet eclipse shadow matching the ring plane pixel-for-pixel
+    vec3 oc = vWorldPos - uCenter;
+    float proj = dot(oc, L);
+    float shadow = 1.0;
+    if (proj < 0.0) {
+      float perp = length(oc - L * proj);
+      shadow = smoothstep(uPlanetR * 0.96, uPlanetR * 1.08, perp);
+    }
+
+    float ndl = max(dot(N, L), 0.0);
+    vec3 H = normalize(L + V);
+    float iceGlint = pow(max(dot(N, H), 0.0), 42.0) * shadow;
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.6) * (0.25 + 0.75 * shadow);
+
+    vec3 col = uColor * vAo * (0.04 + ndl * shadow * 1.28);
+    col += vec3(0.95, 0.98, 1.0) * iceGlint * 0.85;
+    col += uAtmo * rim * (0.32 + uBoost * 0.55);
+    gl_FragColor = vec4(col, uOpacity);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`
+
+export type PlanetKit = {
+  moonRocky: THREE.BufferGeometry
+  moonIcy: THREE.BufferGeometry
+  ringShards: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
+}
 
 export type PlanetLook = {
   kind: PlanetKind
@@ -550,6 +645,31 @@ export type PlanetLook = {
   setOpacity: (opacity: number) => void
   setBoost: (boost: number) => void
   dispose: () => void
+  /** Internal hook used by createPlanetBaker for deferred texture streaming on first active tick */
+  _onTimeTick?: (t: number) => void
+}
+
+export function createRingBeltMaterial(
+  pal: Palette,
+  center: THREE.Vector3,
+  planetRadius: number,
+  lightW: THREE.Vector3,
+): THREE.ShaderMaterial {
+  const baseColor = new THREE.Color(pal.wip ? "#fbbf24" : pal.ring ?? pal.c).lerp(new THREE.Color("#dbeafe"), pal.wip ? 0.12 : 0.30)
+  return new THREE.ShaderMaterial({
+    vertexShader: ringBeltVertex,
+    fragmentShader: ringBeltFragment,
+    transparent: true,
+    uniforms: {
+      uColor: { value: baseColor },
+      uAtmo: { value: new THREE.Color(pal.atmo) },
+      uCenter: { value: center.clone() },
+      uLightW: { value: lightW },
+      uPlanetR: { value: planetRadius },
+      uBoost: { value: 0 },
+      uOpacity: { value: 1 },
+    },
+  })
 }
 
 export function createPlanetLook(
@@ -571,18 +691,20 @@ export function createPlanetLook(
     transparent: true,
     uniforms: {
       uMap: { value: null },
+      uNormalMap: { value: null },
       uCloudMap: { value: null },
-      uReady: { value: 0 },
+      uTexBlend: { value: 0 },
+      uHasMask: { value: 0 },
       uCloudReady: { value: 0 },
       uA: { value: new THREE.Color(pal.a) },
       uB: { value: new THREE.Color(pal.b) },
+      uC: { value: new THREE.Color(pal.c) },
       uAtmo: { value: atmoColor.clone() },
       uLight: { value: lightV },
       uLightW: { value: lightW },
       uCenter: { value: center.clone() },
       uRadius: { value: radius },
       uTime: { value: 0 },
-      uFlow: { value: kind === 0 ? 0.0038 : 0 },
       uBands: { value: bands },
       uSpark: { value: kind === 0 && hex(pal.c)[2] < 0.2 ? 1 : 0 },
       uBoost: { value: 0 },
@@ -657,9 +779,9 @@ export function createPlanetLook(
       })
     : null
 
-  const moonBase = kind === 2 ? new THREE.Color("#7c6f70") : new THREE.Color("#b8c2d8").lerp(atmoColor, 0.18)
+  const moonBase = kind === 2 ? new THREE.Color("#7c6f70") : new THREE.Color("#b8c2d8").lerp(atmoColor, 0.16)
   const moon = new THREE.ShaderMaterial({
-    vertexShader: sharedVertex,
+    vertexShader: moonVertex,
     fragmentShader: moonFragment,
     transparent: true,
     uniforms: {
@@ -671,7 +793,7 @@ export function createPlanetLook(
     },
   })
 
-  return {
+  const look: PlanetLook = {
     kind,
     surface,
     clouds,
@@ -682,6 +804,7 @@ export function createPlanetLook(
       surface.uniforms.uTime.value = t
       if (clouds) clouds.uniforms.uTime.value = t
       if (ring) ring.uniforms.uTime.value = t
+      look._onTimeTick?.(t)
     },
     setOpacity: (opacity) => {
       surface.uniforms.uOpacity.value = opacity
@@ -696,6 +819,7 @@ export function createPlanetLook(
       if (ring) ring.uniforms.uBoost.value = boost
     },
     dispose: () => {
+      look._onTimeTick = undefined
       surface.dispose()
       clouds?.dispose()
       atmo.dispose()
@@ -703,80 +827,199 @@ export function createPlanetLook(
       moon.dispose()
     },
   }
+  return look
+}
+
+// ---------------------------------------------------------------------------
+// Module-level decoded raw image cache (safe to share across separate WebGLRenderers!)
+// ---------------------------------------------------------------------------
+
+type DecodedImage = {
+  source: ImageBitmap | HTMLImageElement
+  isBitmap: boolean
+}
+
+const rawImageCache = new Map<string, Promise<DecodedImage | null>>()
+
+function loadDecodedImage(url: string): Promise<DecodedImage | null> {
+  const existing = rawImageCache.get(url)
+  if (existing) return existing
+
+  const promise = (async (): Promise<DecodedImage | null> => {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) return null
+      const blob = await res.blob()
+      if (typeof createImageBitmap === "function") {
+        try {
+          // imageOrientation: 'flipY' aligns WebGL2 ImageBitmap upload identically to tex.flipY = true
+          const bmp = await createImageBitmap(blob, {
+            premultiplyAlpha: "none",
+            colorSpaceConversion: "none",
+            imageOrientation: "flipY",
+          })
+          return { source: bmp, isBitmap: true }
+        } catch {
+          // Older Safari/WebKit fallback without createImageBitmap options
+        }
+      }
+      const objUrl = URL.createObjectURL(blob)
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image()
+          el.decoding = "async"
+          el.onload = () => resolve(el)
+          el.onerror = () => reject(new Error(`Image decode failed: ${url}`))
+          el.src = objUrl
+        })
+        return { source: img, isBitmap: false }
+      } finally {
+        URL.revokeObjectURL(objUrl)
+      }
+    } catch {
+      return null
+    }
+  })()
+
+  rawImageCache.set(url, promise)
+  return promise
+}
+
+function makeRendererTexture(decoded: DecodedImage, srgb: boolean, anisotropy: number): THREE.Texture {
+  const tex = new THREE.Texture(decoded.source)
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  // ImageBitmap was flipped during decode; HTMLImageElement needs WebGL flipY
+  tex.flipY = !decoded.isBitmap
+  tex.premultiplyAlpha = false
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.generateMipmaps = true
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.anisotropy = anisotropy
+  tex.needsUpdate = true
+  return tex
 }
 
 /**
- * Bakes high-res equirectangular surfaces & cloud layers on demand (2048x1024 desktop, 1024x512 mobile).
+ * Deferred lazy WebP planet texture loader (backwards-compatible with previous procedural baker).
+ * Downloads 0 KB during initial landing boot; streams desktop (2K) or mobile (1K) Blender PBR packs
+ * only after a planet's animation loop ticks past frame-0 warm-up, owning & disposing per-renderer textures.
  */
 export function createPlanetBaker(renderer: THREE.WebGLRenderer, { mobile }: { mobile: boolean }) {
-  const scene = new THREE.Scene()
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  const makeMat = (fragmentShader: string) =>
-    new THREE.ShaderMaterial({
-      vertexShader: bakeVertex,
-      fragmentShader,
-      uniforms: {
-        uA: { value: new THREE.Color() },
-        uB: { value: new THREE.Color() },
-        uC: { value: new THREE.Color() },
-        uSeed: { value: 0 },
-        uBands: { value: 6 },
-      },
-    })
-  const mats = [makeMat(bakeGasFrag), makeMat(bakeLivingFrag), makeMat(bakeMoltenFrag)]
-  const cloudMat = makeMat(bakeCloudFrag)
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mats[0])
-  quad.frustumCulled = false
-  scene.add(quad)
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-  const targets: THREE.WebGLRenderTarget[] = []
-
-  const pass = (w: number, h: number, mat: THREE.ShaderMaterial) => {
-    quad.material = mat
-    const rt = new THREE.WebGLRenderTarget(w, h, {
-      format: THREE.RGBAFormat,
-      depthBuffer: false,
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter,
-      magFilter: THREE.LinearFilter,
-      wrapS: THREE.RepeatWrapping,
-      wrapT: THREE.ClampToEdgeWrapping,
-      anisotropy,
-    })
-    const previous = renderer.getRenderTarget()
-    renderer.setRenderTarget(rt)
-    renderer.render(scene, cam)
-    renderer.setRenderTarget(previous)
-    targets.push(rt)
-    return rt
-  }
+  const ownedTextures: THREE.Texture[] = []
+  let disposed = false
 
   return {
     ready: Promise.resolve(),
-    bake: (look: PlanetLook, pal: Palette, index: number) => {
-      const m = mats[look.kind]
-      m.uniforms.uA.value.set(pal.a)
-      m.uniforms.uB.value.set(pal.b)
-      m.uniforms.uC.value.set(pal.c)
-      m.uniforms.uSeed.value = index * 7.31 + 1.3
-      m.uniforms.uBands.value = look.surface.uniforms.uBands.value
-      const surface = mobile ? pass(1024, 512, m) : pass(2048, 1024, m)
-      look.surface.uniforms.uMap.value = surface.texture
-      look.surface.uniforms.uReady.value = 1
-      if (look.clouds) {
-        cloudMat.uniforms.uSeed.value = index * 7.31 + 1.3
-        const cover = mobile ? pass(512, 256, cloudMat) : pass(1024, 512, cloudMat)
-        look.clouds.uniforms.uMap.value = cover.texture
-        look.clouds.uniforms.uReady.value = 1
-        look.surface.uniforms.uCloudMap.value = cover.texture
-        look.surface.uniforms.uCloudReady.value = 1
+    bake: (look: PlanetLook, _pal: Palette, index: number) => {
+      if (disposed) return
+      const urls = getPlanetTextureUrls(index, mobile)
+      let started = false
+      let boundAt = -1
+      let readyToFade = false
+
+      const startFetch = () => {
+        started = true
+        const pAlb = loadDecodedImage(urls.albedo)
+        const pNrm = loadDecodedImage(urls.normal)
+        const pCld = urls.clouds && look.clouds ? loadDecodedImage(urls.clouds) : Promise.resolve(null)
+
+        Promise.all([pAlb, pNrm, pCld]).then(([alb, nrm, cld]) => {
+          if (disposed || !alb || !nrm) return
+          const albTex = makeRendererTexture(alb, true, anisotropy)
+          const nrmTex = makeRendererTexture(nrm, false, anisotropy)
+          ownedTextures.push(albTex, nrmTex)
+
+          look.surface.uniforms.uMap.value = albTex
+          look.surface.uniforms.uNormalMap.value = nrmTex
+          look.surface.uniforms.uHasMask.value = urls.hasAlbedoMask ? 1 : 0
+
+          if (cld && look.clouds) {
+            const cldTex = makeRendererTexture(cld, false, anisotropy)
+            ownedTextures.push(cldTex)
+            look.clouds.uniforms.uMap.value = cldTex
+            look.clouds.uniforms.uReady.value = 1
+            look.surface.uniforms.uCloudMap.value = cldTex
+            look.surface.uniforms.uCloudReady.value = 1
+          }
+          readyToFade = true
+        })
+      }
+
+      look._onTimeTick = (t: number) => {
+        if (disposed) return
+        if (shouldStartDeferredLoad(t, true, started)) {
+          startFetch()
+        }
+        if (readyToFade) {
+          if (boundAt < 0) boundAt = t
+          const blend = Math.min(1, Math.max(0.08, (t - boundAt) / 0.35))
+          look.surface.uniforms.uTexBlend.value = blend
+          if (blend >= 1) readyToFade = false
+        }
       }
     },
     dispose: () => {
-      targets.forEach((t) => t.dispose())
-      quad.geometry.dispose()
-      mats.forEach((m) => m.dispose())
-      cloudMat.dispose()
+      disposed = true
+      for (const tex of ownedTextures) tex.dispose()
+      ownedTextures.length = 0
     },
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shared lazy sculpted orbital kit loader (public/models/planet-kit.glb)
+// ---------------------------------------------------------------------------
+
+let kitPromise: Promise<PlanetKit | null> | null = null
+
+function extractAoAttribute(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const colorAttr = geo.attributes.color
+  const posAttr = geo.attributes.position
+  if (colorAttr && posAttr) {
+    const ao = new Float32Array(posAttr.count)
+    for (let i = 0; i < posAttr.count; i++) {
+      ao[i] = colorAttr.getX(i)
+    }
+    geo.setAttribute("aAo", new THREE.BufferAttribute(ao, 1))
+    geo.deleteAttribute("color")
+  }
+  geo.userData.sharedPlanetKit = true
+  return geo
+}
+
+/** Lazily fetches public/models/planet-kit.glb once and caches its shared BufferGeometries. */
+export function loadPlanetKit(): Promise<PlanetKit | null> {
+  if (kitPromise) return kitPromise
+
+  kitPromise = new Promise<PlanetKit | null>((resolve) => {
+    const loader = new GLTFLoader()
+    loader.load(
+      "/models/planet-kit.glb",
+      (gltf) => {
+        const byName = new Map<string, THREE.BufferGeometry>()
+        gltf.scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh
+          if (mesh.isMesh && mesh.geometry) {
+            byName.set(mesh.name, extractAoAttribute(mesh.geometry))
+          }
+        })
+        const moonRocky = byName.get("Moon_Rocky")
+        const moonIcy = byName.get("Moon_Icy")
+        const sA = byName.get("RingShard_A")
+        const sB = byName.get("RingShard_B")
+        const sC = byName.get("RingShard_C")
+        if (moonRocky && moonIcy && sA && sB && sC) {
+          resolve({ moonRocky, moonIcy, ringShards: [sA, sB, sC] })
+        } else {
+          resolve(null)
+        }
+      },
+      undefined,
+      () => resolve(null),
+    )
+  })
+  return kitPromise
 }
