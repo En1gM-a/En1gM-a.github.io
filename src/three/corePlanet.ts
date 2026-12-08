@@ -46,23 +46,26 @@ const sphereFragment = /* glsl */ `
       f.z
     );
   }
-  float fbm(vec3 p) {
+  float fbm3(vec3 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 3; i++) {
       v += a * noise(p);
       p = p * 2.04 + vec3(1.7, 9.2, 3.1);
       a *= 0.5;
     }
-    return v;
+    return v / 0.875;
+  }
+  float fbm2(vec3 p) {
+    return (noise(p) * 0.67 + noise(p * 2.08 + vec3(3.1, 7.4, 1.9)) * 0.33);
   }
 
   void main() {
     vec3 p = normalize(vLocalPos);
-    float w = fbm(p * 2.8 + vec3(uTime * 0.14, 0.0, -uTime * 0.1));
+    float w = fbm3(p * 2.8 + vec3(uTime * 0.14, 0.0, -uTime * 0.1));
     float lat = p.y * 5.2 + (w - 0.5) * 1.65;
     float band = 0.5 + 0.5 * sin(lat * 2.4 + w * 3.0);
-    float fine = fbm(vec3(p.x * 3.2, p.y * 10.0, p.z * 3.2) + w * 2.2 - vec3(uTime * 0.18, 0.0, 0.0));
+    float fine = fbm2(vec3(p.x * 3.2, p.y * 10.0, p.z * 3.2) + w * 2.2 - vec3(uTime * 0.18, 0.0, 0.0));
     float vein = smoothstep(0.64, 0.88, fine);
 
     vec3 deep = vec3(0.055, 0.032, 0.14);
@@ -133,13 +136,13 @@ const ringFragment = /* glsl */ `
  * instanced orbiting star motes, and anime.js v4 color & impulse choreography.
  */
 export function mountCorePlanet(container: HTMLElement, { reduce }: { reduce: boolean }): CorePlanet | null {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
   let renderer: THREE.WebGLRenderer
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" })
+    renderer = new THREE.WebGLRenderer({ antialias: dpr < 1.5, alpha: true, powerPreference: "high-performance" })
   } catch {
     return null
   }
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
   renderer.setPixelRatio(dpr)
   renderer.setClearColor(0x000000, 0)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -255,11 +258,12 @@ export function mountCorePlanet(container: HTMLElement, { reduce }: { reduce: bo
       .add(fx, { pulse: 0, spinKick: 0, duration: 760, ease: "outExpo" }, 220)
   }
 
+  const white = new THREE.Color("#ffffff")
   const syncColors = () => {
     planetMat.uniforms.uAccent.value.setRGB(fx.r, fx.g, fx.b)
     atmoMat.uniforms.uAccent.value.setRGB(fx.r, fx.g, fx.b)
     ringMat.uniforms.uAccent.value.setRGB(fx.r, fx.g, fx.b)
-    moteMat.color.setRGB(fx.r, fx.g, fx.b).lerp(new THREE.Color("#ffffff"), 0.3)
+    moteMat.color.setRGB(fx.r, fx.g, fx.b).lerp(white, 0.3)
     planetMat.uniforms.uPulse.value = fx.pulse
     atmoMat.uniforms.uPulse.value = fx.pulse
     ringMat.uniforms.uPulse.value = fx.pulse

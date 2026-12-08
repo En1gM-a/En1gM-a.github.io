@@ -6,6 +6,7 @@ import { DepthLayer } from "./fx/DepthLayer"
 import { SkillIcon } from "./SkillIcon"
 import { skillGroups } from "../data/content"
 import { soundEngine } from "../audio/engine"
+import { isOrbitNodeOccluded } from "../uiGuards"
 import type { CorePlanet } from "../three/corePlanet"
 
 // Orbit radius (fraction of half the stage width) and angular speed per group
@@ -21,9 +22,11 @@ const TINTS = ["#67e8f9", "#a78bfa", "#f472b6", "#4ade80"]
 function CorePlanetOrb({
   active,
   steer,
+  inViewRef,
 }: {
   active: number | null
   steer: MutableRefObject<{ speed: number; tilt: number; targetSpeed: number; targetTilt: number }>
+  inViewRef: MutableRefObject<boolean>
 }) {
   const host = useRef<HTMLDivElement>(null)
   const orb = useRef<CorePlanet | null>(null)
@@ -77,6 +80,7 @@ function CorePlanetOrb({
   }, [active])
 
   useAnimationFrame(() => {
+    if (!inViewRef.current) return
     orb.current?.setSteer(steer.current.speed, steer.current.tilt)
   })
 
@@ -87,7 +91,7 @@ function CorePlanetOrb({
           <div className="absolute inset-0 animate-[planet-drift_18s_linear_infinite] bg-[repeating-linear-gradient(-18deg,transparent_0px,transparent_9px,rgb(255_255_255/0.07)_10px,transparent_14px)] bg-[length:200%_100%] mix-blend-screen" />
         </div>
       )}
-      <span className="label absolute inset-0 grid place-items-center text-[10px] text-white/85 drop-shadow-[0_1px_8px_rgba(3,4,9,0.9)]">
+      <span className="label absolute inset-0 grid place-items-center text-[10px] text-white/85 [text-shadow:0_1px_8px_rgba(3,4,9,0.9)]">
         KAB
       </span>
     </div>
@@ -96,14 +100,27 @@ function CorePlanetOrb({
 
 /**
  * 3D Core Planet encircled by authentic brand-logo satellite pods on tilted elliptical orbits.
- * Depth-sorted every frame without React re-renders; hovering or focusing a satellite highlights it with its tool name.
+ * Depth-sorted every frame without React re-renders; pauses completely when scrolled offscreen.
  */
-function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverGroup: (gi: number | null) => void }) {
+function OrbitSystem({
+  active,
+  onHoverGroup,
+  inViewRef,
+}: {
+  active: number | null
+  onHoverGroup: (gi: number | null) => void
+  inViewRef: MutableRefObject<boolean>
+}) {
   const stage = useRef<HTMLDivElement>(null)
   const nodes = useRef<(HTMLButtonElement | null)[]>([])
   const rings = useRef<(SVGEllipseElement | null)[]>([])
   const reduce = useReducedMotion()
   const t = useRef(0)
+  const halfRef = useRef(0)
+  const lastRingRef = useRef({ half: -1, tilt: -1 })
+  const lastZRef = useRef<string[]>([])
+  const lastBlockedRef = useRef<boolean[]>([])
+  const laidOutRef = useRef(false)
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const hoveredRef = useRef<number | null>(null)
   hoveredRef.current = hoveredIdx
@@ -121,7 +138,22 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
   const steer = useRef({ speed: 1, tilt: baseTilt, targetSpeed: 1, targetTilt: baseTilt })
   useEffect(() => {
     steer.current.targetTilt = baseTilt
-  }, [baseTilt])
+    laidOutRef.current = false
+  }, [baseTilt, compact])
+
+  // Cache stage width via ResizeObserver so useAnimationFrame never reads clientWidth per frame
+  useEffect(() => {
+    const el = stage.current
+    if (!el) return
+    const syncWidth = () => {
+      halfRef.current = el.clientWidth / 2
+      laidOutRef.current = false
+    }
+    syncWidth()
+    const ro = new ResizeObserver(syncWidth)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const flat = skillGroups.flatMap((g, gi) => {
     const items = compact ? g.items.slice(0, 3) : g.items
@@ -129,21 +161,29 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
   })
 
   useAnimationFrame((_, delta) => {
-    const el = stage.current
-    if (!el) return
+    // Paint once so nodes sit on their orbits before scroll arrival, then pause completely while offscreen
+    if (!inViewRef.current && laidOutRef.current) return
+    const half = halfRef.current || (stage.current?.clientWidth ?? 0) / 2
+    if (half <= 0) return
+    halfRef.current = half
+    laidOutRef.current = true
+
     const s = steer.current
     const inspectingOne = hoveredRef.current !== null
     const desiredSpeed = inspectingOne ? 0.16 : s.targetSpeed
     s.speed += (desiredSpeed - s.speed) * 0.08
     s.tilt += (s.targetTilt - s.tilt) * 0.06
-    if (!reduce) t.current += (delta / 1000) * s.speed
-    const half = el.clientWidth / 2
+    if (!reduce && inViewRef.current) t.current += (Math.min(delta, 50) / 1000) * s.speed
 
-    for (let o = 0; o < ORBITS.length; o++) {
-      const ring = rings.current[o]
-      if (!ring) continue
-      ring.setAttribute("rx", (ORBITS[o].r * reach * half).toFixed(1))
-      ring.setAttribute("ry", (ORBITS[o].r * reach * half * s.tilt).toFixed(1))
+    if (Math.abs(half - lastRingRef.current.half) > 0.25 || Math.abs(s.tilt - lastRingRef.current.tilt) > 0.001) {
+      lastRingRef.current.half = half
+      lastRingRef.current.tilt = s.tilt
+      for (let o = 0; o < ORBITS.length; o++) {
+        const ring = rings.current[o]
+        if (!ring) continue
+        ring.setAttribute("rx", (ORBITS[o].r * reach * half).toFixed(1))
+        ring.setAttribute("ry", (ORBITS[o].r * reach * half * s.tilt).toFixed(1))
+      }
     }
 
     for (let i = 0; i < flat.length; i++) {
@@ -159,8 +199,17 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
       const dimmed = active !== null && active !== gi && !isHovered
       const scale = isHovered ? 1.32 : 0.78 + depth * 0.36
       n.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`
-      n.style.zIndex = isHovered ? "20" : depth > 0.5 ? "4" : "1"
-      n.style.opacity = String((isHovered ? 1 : dimmed ? 0.28 : 0.74 + depth * 0.26).toFixed(3))
+      const nextZ = isHovered ? "20" : depth > 0.5 ? "4" : "1"
+      if (lastZRef.current[i] !== nextZ) {
+        lastZRef.current[i] = nextZ
+        n.style.zIndex = nextZ
+      }
+      const blocked = !isHovered && isOrbitNodeOccluded(depth, x, half)
+      if (lastBlockedRef.current[i] !== blocked) {
+        lastBlockedRef.current[i] = blocked
+        n.style.pointerEvents = blocked ? "none" : "auto"
+      }
+      n.style.opacity = (isHovered ? 1 : dimmed ? 0.28 : 0.74 + depth * 0.26).toFixed(3)
     }
   })
 
@@ -210,9 +259,9 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
       </svg>
 
       {/* 3D Three.js core planet */}
-      <CorePlanetOrb active={active} steer={steer} />
+      <CorePlanetOrb active={active} steer={steer} inViewRef={inViewRef} />
 
-      {/* Pure Floating Brand Logos in 3D Orbit (zero circle borders or heavy dark capsules) */}
+      {/* Pure Floating Brand Logos in 3D Orbit (zero circle borders or idle blur filters) */}
       {flat.map(({ item, gi, groupTitle }, i) => {
         const tint = TINTS[gi]
         const lit = active === gi || hoveredIdx === i
@@ -240,7 +289,7 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
               setHoveredIdx((cur) => (cur === i ? null : cur))
               onHoverGroup(null)
             }}
-            className="group absolute top-1/2 left-1/2 flex items-center justify-center rounded-full p-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan"
+            className="group absolute top-1/2 left-1/2 flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 will-change-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan"
           >
             <SkillIcon
               name={item}
@@ -250,16 +299,16 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
               className="text-ink"
             />
 
-            {/* Crisp aerospace tooltip on hover / keyboard focus */}
-            <span
-              role="tooltip"
-              className={`pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/18 bg-void/92 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-ink uppercase shadow-lg backdrop-blur-md transition-opacity duration-150 ${
-                hoveredIdx === i ? "opacity-100" : "opacity-0"
-              }`}
-              style={{ borderColor: hoveredIdx === i ? `${tint}88` : undefined }}
-            >
-              {item}
-            </span>
+            {/* Single tooltip mounted only for the actively hovered/focused icon (no 24x backdrop-blur overhead) */}
+            {hoveredIdx === i && (
+              <span
+                role="tooltip"
+                className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border bg-void/95 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-ink uppercase shadow-lg"
+                style={{ borderColor: `${tint}88` }}
+              >
+                {item}
+              </span>
+            )}
           </button>
         )
       })}
@@ -269,9 +318,24 @@ function OrbitSystem({ active, onHoverGroup }: { active: number | null; onHoverG
 
 export function Skills() {
   const [active, setActive] = useState<number | null>(null)
+  const sectionRef = useRef<HTMLElement>(null)
+  const inViewRef = useRef(false)
   const cardsRef = useRef<HTMLDivElement>(null)
   const [touch] = useState(() => typeof window !== "undefined" && window.matchMedia("(hover: none)").matches)
   const all = skillGroups.flatMap((g) => g.items)
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        inViewRef.current = entry.isIntersecting
+      },
+      { rootMargin: "120px 0px" },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
 
   // Subtle skill-chip ripple + consonant orbital harmonic when highlighting a skill orbit
   useEffect(() => {
@@ -295,7 +359,7 @@ export function Skills() {
   }, [active])
 
   return (
-    <section id="skills" className="relative scroll-mt-16 py-20 sm:py-28">
+    <section ref={sectionRef} id="skills" className="relative scroll-mt-16 py-20 sm:py-28">
       <div className="gutter">
         <SectionHeading
           title="Skills"
@@ -303,7 +367,7 @@ export function Skills() {
         />
         <DepthLayer offset={16} scaleRange={[0.96, 1, 0.99]}>
           <motion.div {...reveal}>
-            <OrbitSystem active={active} onHoverGroup={setActive} />
+            <OrbitSystem active={active} onHoverGroup={setActive} inViewRef={inViewRef} />
           </motion.div>
         </DepthLayer>
 
