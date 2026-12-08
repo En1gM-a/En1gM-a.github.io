@@ -4,7 +4,7 @@ import { DepthLayer } from "./fx/DepthLayer"
 export const reveal = {
   initial: { opacity: 0, y: 24 },
   whileInView: { opacity: 1, y: 0 },
-  viewport: { once: true, amount: 0.25 },
+  viewport: { once: true, amount: 0.1 },
   transition: { type: "spring", bounce: 0, visualDuration: 0.65 },
 } as const
 
@@ -14,7 +14,7 @@ export function SectionHeading({ title, note }: { title: string; note: string })
     <header className="mb-8 sm:mb-11">
       <DepthLayer offset={14}>
         <motion.h2
-          className="display text-[clamp(44px,6.8vw,96px)] text-balance text-ink drop-shadow-[0_2px_18px_rgba(3,4,9,0.75)]"
+          className="display text-[clamp(44px,6.8vw,96px)] text-balance text-ink [text-shadow:0_2px_18px_rgba(3,4,9,0.75)]"
           style={{ perspective: 900 }}
           initial="hidden"
           whileInView="shown"
@@ -39,7 +39,7 @@ export function SectionHeading({ title, note }: { title: string; note: string })
         </motion.h2>
       </DepthLayer>
       <DepthLayer offset={6}>
-        <motion.p {...reveal} className="mt-3 max-w-2xl text-pretty text-ink/85 drop-shadow-[0_1px_14px_rgba(3,4,9,0.95)] sm:text-lg">
+        <motion.p {...reveal} className="mt-3 max-w-2xl text-pretty text-ink/85 [text-shadow:0_1px_14px_rgba(3,4,9,0.95)] sm:text-lg">
           {note}
         </motion.p>
       </DepthLayer>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { motion, useMotionValue, useReducedMotion, useSpring } from "motion/react"
 
 /**
@@ -11,6 +11,7 @@ export function Reticle() {
   const [enabled, setEnabled] = useState(false)
   const [locked, setLocked] = useState(false)
   const [shown, setShown] = useState(false)
+  const lastTarget = useRef<EventTarget | null>(null)
   const x = useSpring(useMotionValue(-100), { stiffness: 520, damping: 40, mass: 0.4 })
   const y = useSpring(useMotionValue(-100), { stiffness: 520, damping: 40, mass: 0.4 })
 
@@ -25,10 +26,16 @@ export function Reticle() {
       x.set(e.clientX)
       y.set(e.clientY)
       setShown(true)
-      const t = e.target as Element | null
-      setLocked(!!t?.closest?.("a, button, [data-reticle]"))
+      if (e.target !== lastTarget.current) {
+        lastTarget.current = e.target
+        const t = e.target as Element | null
+        setLocked(!!t?.closest?.("a, button, [data-reticle]"))
+      }
     }
-    const onLeave = () => setShown(false)
+    const onLeave = () => {
+      lastTarget.current = null
+      setShown(false)
+    }
     window.addEventListener("pointermove", onMove, { passive: true })
     document.addEventListener("pointerleave", onLeave)
     return () => {
@@ -42,9 +49,9 @@ export function Reticle() {
   return (
     <motion.div
       aria-hidden
-      className="pointer-events-none fixed top-0 left-0 z-[70] mix-blend-screen"
+      className="pointer-events-none fixed top-0 left-0 z-[70]"
       style={{ x, y, translateX: "-50%", translateY: "-50%" }}
-      animate={{ opacity: shown ? 1 : 0, scale: locked ? 1.55 : 1, rotate: locked ? 45 : 0 }}
+      animate={{ opacity: shown ? 0.9 : 0, scale: locked ? 1.55 : 1, rotate: locked ? 45 : 0 }}
       transition={{ type: "spring", bounce: 0.2, visualDuration: 0.25 }}
     >
       <svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#67e8f9" strokeWidth="1.2">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useRef, useSyncExternalStore, type ReactNode } from "react"
 import { motion, useReducedMotion, useScroll, useTransform } from "motion/react"
 
 type Props = {
@@ -10,16 +10,19 @@ type Props = {
   className?: string
 }
 
+const COMPACT_QUERY = "(max-width: 767px)"
+let compactMq: MediaQueryList | null = null
+const getCompactMq = () => (typeof window === "undefined" ? null : (compactMq ??= window.matchMedia(COMPACT_QUERY)))
+const subscribeCompact = (cb: () => void) => {
+  const mq = getCompactMq()
+  if (!mq) return () => {}
+  mq.addEventListener("change", cb)
+  return () => mq.removeEventListener("change", cb)
+}
+const getCompactSnapshot = () => getCompactMq()?.matches ?? false
+
 function useParallaxAmp(offset: number) {
-  const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches)
-
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)")
-    const on = () => setCompact(mq.matches)
-    mq.addEventListener("change", on)
-    return () => mq.removeEventListener("change", on)
-  }, [])
-
+  const compact = useSyncExternalStore(subscribeCompact, getCompactSnapshot, () => false)
   return compact ? offset * 0.5 : offset
 }
 

@@ -226,10 +226,8 @@ body {
     padding: 7px 11px;
     border-radius: 999px;
     border: 1px solid rgb(186 208 255 / 0.17);
-    background: rgb(10 16 34 / 0.38);
+    background: rgb(10 16 34 / 0.62);
     color: var(--color-dim);
-    backdrop-filter: blur(8px) saturate(130%);
-    -webkit-backdrop-filter: blur(8px) saturate(130%);
     white-space: nowrap;
   }
 

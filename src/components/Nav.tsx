@@ -37,7 +37,7 @@ function SpaceFlightTrigger() {
       onClick={launch}
       aria-label="Enter Cinematic Space Flight mode"
       title="Launch 3D Space Flight — pilot freely through the galaxy, planets & nebula"
-      className="group flex min-h-10 items-center gap-2 rounded-full border border-violet/45 bg-violet/12 px-3 font-mono text-[10px] tracking-[0.16em] text-ink uppercase backdrop-blur-md transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/15 hover:shadow-[0_0_20px_rgba(103,232,249,0.22)]"
+      className="group flex min-h-11 items-center gap-2 rounded-full border border-violet/45 bg-violet/18 px-3 font-mono text-[10px] tracking-[0.16em] text-ink uppercase transition-[border-color,background-color,box-shadow] hover:border-cyan/70 hover:bg-cyan/18 hover:shadow-[0_0_20px_rgba(103,232,249,0.22)]"
     >
       <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
         <path d="M13.5 2.5L7.6 14L6.2 9.4L1.6 8L13.5 2.5Z" stroke="#67e8f9" strokeWidth="1.4" strokeLinejoin="round" />
@@ -83,10 +83,10 @@ function AudioToggle() {
       aria-pressed={enabled}
       aria-keyshortcuts="m"
       title={enabled ? "Sound on (M to mute)" : "Sound muted (M to enable)"}
-      className={`group flex min-h-10 items-center gap-2 rounded-full border px-3 font-mono text-[10px] tracking-[0.16em] uppercase backdrop-blur-md transition-[border-color,background-color,color] ${
+      className={`group flex min-h-11 items-center gap-2 rounded-full border px-3 font-mono text-[10px] tracking-[0.16em] uppercase transition-[border-color,background-color,color] ${
         enabled
-          ? "border-cyan/45 bg-cyan/10 text-ink hover:border-cyan/80 hover:bg-cyan/18"
-          : "border-white/20 bg-void/65 text-dim hover:border-white/35 hover:text-ink"
+          ? "border-cyan/45 bg-cyan/14 text-ink hover:border-cyan/80 hover:bg-cyan/22"
+          : "border-white/20 bg-void/75 text-dim hover:border-white/35 hover:text-ink"
       }`}
     >
       <span aria-hidden className="flex h-3.5 items-center gap-[2.5px]">
@@ -172,7 +172,7 @@ export function Nav({ visible }: { visible: boolean }) {
       inert={!visible}
     >
       <nav aria-label="Primary" className="gutter flex h-16 items-center justify-between gap-3">
-        <a href="#home" className="flex min-h-11 items-center text-[13px] font-extrabold tracking-[0.18em] uppercase drop-shadow-[0_1px_10px_rgba(3,4,9,0.85)]">
+        <a href="#home" className="flex min-h-11 items-center text-[13px] font-extrabold tracking-[0.18em] uppercase [text-shadow:0_1px_10px_rgba(3,4,9,0.85)]">
           {profile.name}
         </a>
 
@@ -184,7 +184,7 @@ export function Nav({ visible }: { visible: boolean }) {
                   href={`#${l.id}`}
                   aria-keyshortcuts={String(i + 1)}
                   aria-current={active === l.id ? "location" : undefined}
-                  className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase drop-shadow-[0_1px_8px_rgba(3,4,9,0.85)] transition-colors ${
+                  className={`relative block px-3 py-2 text-[11px] font-semibold tracking-[0.16em] uppercase [text-shadow:0_1px_8px_rgba(3,4,9,0.85)] transition-colors ${
                     active === l.id ? "text-ink" : "text-dim hover:text-ink"
                   }`}
                 >
@@ -206,7 +206,7 @@ export function Nav({ visible }: { visible: boolean }) {
 
           <button
             type="button"
-            className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/65 backdrop-blur-md transition-colors hover:border-cyan/50 md:hidden"
+            className="grid size-11 place-items-center rounded-full border border-white/20 bg-void/75 transition-colors hover:border-cyan/50 md:hidden"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
             aria-controls="mobile-menu"
