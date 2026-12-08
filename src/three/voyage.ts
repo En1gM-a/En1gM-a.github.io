@@ -3,7 +3,15 @@ import { animate, createTimeline } from "animejs"
 import { createAstronaut } from "./astronaut"
 import { spaceEnvironment } from "./env"
 import { bakeNebulae, nebulaMaterial } from "./nebula"
-import { createPlanetBaker, createPlanetLook, type PlanetLook } from "./planets"
+import { getPlanetTextureUrls } from "./planetAssets"
+import {
+  createPlanetBaker,
+  createPlanetLook,
+  createRingBeltMaterial,
+  loadPlanetKit,
+  type PlanetKit,
+  type PlanetLook,
+} from "./planets"
 
 export type Palette = {
   /** Deep base, mid tone, band highlight, atmosphere glow */
@@ -173,8 +181,14 @@ export function createVoyage(
     moonPivot: THREE.Group
     moonMesh: THREE.Mesh
     moonSpeed: number
-    belt: THREE.InstancedMesh | null
+    hasRing: boolean
+    wip: boolean
+    ringInner: number
+    ringOuter: number
+    ringQuat: THREE.Quaternion
+    belts: THREE.InstancedMesh[]
     beltMat: THREE.MeshStandardMaterial | null
+    beltShaderMat: THREE.ShaderMaterial | null
     beltSpeed: number
     boostState: { boost: number; spinKick: number }
   }
@@ -223,27 +237,35 @@ export function createVoyage(
     root.add(atmoShell)
 
     // Analytical shadowed ring / WIP holographic orbital scaffold
-    let belt: THREE.InstancedMesh | null = null
+    const belts: THREE.InstancedMesh[] = []
     let beltMat: THREE.MeshStandardMaterial | null = null
+    let beltShaderMat: THREE.ShaderMaterial | null = null
     if (hasRing && look.ring) {
       const ringMesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 180, 1), look.ring)
       ringMesh.quaternion.copy(ringQuat)
       ringMesh.renderOrder = 1
       root.add(ringMesh)
 
-      // 3D Instanced delicate ice-rock ring debris or sleek orbital relay beacons (WIP)
-      const count = pal.wip ? (mobile ? 12 : 18) : mobile ? 85 : 220
-      beltMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(pal.wip ? "#fbbf24" : pal.ring!).lerp(new THREE.Color("#dbeafe"), pal.wip ? 0.1 : 0.25),
-        emissive: new THREE.Color(pal.wip ? "#f59e0b" : pal.atmo),
-        emissiveIntensity: pal.wip ? 0.95 : 0.14,
-        roughness: pal.wip ? 0.35 : 0.62,
-        metalness: pal.wip ? 0.72 : 0.15,
-        transparent: true,
-        opacity: 0.88,
-      })
-      belt = new THREE.InstancedMesh(pal.wip ? sharedDroneGeo : sharedShardGeo, beltMat, count)
-      belt.quaternion.copy(ringQuat)
+      // 3D Instanced delicate ice-rock ring debris (shadowed custom shader) or sleek orbital relay beacons (WIP)
+      const count = pal.wip ? (mobile ? 12 : 18) : mobile ? 84 : 216
+      let instMat: THREE.Material
+      if (pal.wip) {
+        beltMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color("#fbbf24").lerp(new THREE.Color("#dbeafe"), 0.1),
+          emissive: new THREE.Color("#f59e0b"),
+          emissiveIntensity: 0.95,
+          roughness: 0.35,
+          metalness: 0.72,
+          transparent: true,
+          opacity: 0.88,
+        })
+        instMat = beltMat
+      } else {
+        beltShaderMat = createRingBeltMaterial(pal, center, radius, lightW)
+        instMat = beltShaderMat
+      }
+      const fallbackBelt = new THREE.InstancedMesh(pal.wip ? sharedDroneGeo : sharedShardGeo, instMat, count)
+      fallbackBelt.quaternion.copy(ringQuat)
       for (let k = 0; k < count; k++) {
         const ang = pal.wip ? (k / count) * Math.PI * 2 : Math.random() * Math.PI * 2
         let u = pal.wip ? (k % 2 === 0 ? 0.24 : 0.76) : Math.random()
@@ -252,13 +274,14 @@ export function createVoyage(
         const thickness = pal.wip ? (k % 2 === 0 ? 0.22 : -0.22) : (Math.random() - 0.5) * 0.38
         dummy.position.set(Math.cos(ang) * rr, Math.sin(ang) * rr, thickness)
         dummy.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
-        const sc = pal.wip ? 0.09 + (k % 3) * 0.025 : 0.028 + Math.pow(Math.random(), 2.4) * 0.075
+        const sc = pal.wip ? 0.09 + (k % 3) * 0.025 : 0.032 + Math.pow(Math.random(), 2.3) * 0.085
         dummy.scale.set(sc, sc * (pal.wip ? 1.55 : 0.7 + Math.random() * 0.5), sc * (0.75 + Math.random() * 0.5))
         dummy.updateMatrix()
-        belt.setMatrixAt(k, dummy.matrix)
+        fallbackBelt.setMatrixAt(k, dummy.matrix)
       }
-      belt.instanceMatrix.needsUpdate = true
-      root.add(belt)
+      fallbackBelt.instanceMatrix.needsUpdate = true
+      root.add(fallbackBelt)
+      belts.push(fallbackBelt)
     }
 
     // Orbiting 3D cratered moon (tilted naturally out of the equator)
@@ -285,8 +308,14 @@ export function createVoyage(
       moonPivot,
       moonMesh,
       moonSpeed: (0.16 + (i % 3) * 0.05) * (i % 2 ? -1 : 1),
-      belt,
+      hasRing,
+      wip: !!pal.wip,
+      ringInner: inner,
+      ringOuter: outer,
+      ringQuat,
+      belts,
       beltMat,
+      beltShaderMat,
       beltSpeed: pal.wip ? 0.18 : 0.045,
       boostState: { boost: 0, spinKick: 0 },
     })
@@ -573,9 +602,13 @@ export function createVoyage(
         pl.mesh.rotation.y += dt * (pl.spin + pl.boostState.spinKick)
         pl.moonPivot.rotation.y += dt * pl.moonSpeed
         pl.moonMesh.rotation.y += dt * 0.25
-        if (pl.belt) {
-          pl.belt.rotation.z += dt * pl.beltSpeed
-          if (pl.beltMat) pl.beltMat.opacity = vis
+        for (let b = 0; b < pl.belts.length; b++) {
+          pl.belts[b].rotation.z += dt * pl.beltSpeed
+        }
+        if (pl.beltMat) pl.beltMat.opacity = vis
+        if (pl.beltShaderMat) {
+          pl.beltShaderMat.uniforms.uOpacity.value = vis
+          pl.beltShaderMat.uniforms.uBoost.value = pl.boostState.boost
         }
         // Keep view-space sun vector synced with camera orbit (critical during Inspect mode!)
         pl.lightV.copy(pl.lightW).transformDirection(camera.matrixWorldInverse).normalize()
@@ -655,11 +688,55 @@ export function createVoyage(
     }
   }
 
+  let kitRequested = false
+  const attachPlanetKit = (kit: PlanetKit) => {
+    if (stopped) return
+    const perVariant = mobile ? 28 : 72
+    planets.forEach((pl, idx) => {
+      const meta = getPlanetTextureUrls(idx, mobile)
+      pl.moonMesh.geometry = meta.moonStyle === "icy" ? kit.moonIcy : kit.moonRocky
+
+      if (!pl.hasRing || pl.wip || !pl.beltShaderMat) return
+      // Swap fallback dodecahedron belt cleanly for 3 sculpted icy shard variants
+      for (const old of pl.belts) pl.root.remove(old)
+      pl.belts.length = 0
+      for (let v = 0; v < kit.ringShards.length; v++) {
+        const inst = new THREE.InstancedMesh(kit.ringShards[v], pl.beltShaderMat, perVariant)
+        inst.quaternion.copy(pl.ringQuat)
+        for (let k = 0; k < perVariant; k++) {
+          const ang = Math.random() * Math.PI * 2
+          let u = Math.random()
+          if (Math.abs(u - 0.58) < 0.055) u = u < 0.58 ? 0.48 : 0.68
+          const rr = pl.ringInner + u * (pl.ringOuter - pl.ringInner)
+          const thickness = (Math.random() - 0.5) * 0.38
+          dummy.position.set(Math.cos(ang) * rr, Math.sin(ang) * rr, thickness)
+          dummy.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28)
+          const sc = 0.042 + Math.pow(Math.random(), 2.3) * 0.095
+          dummy.scale.set(sc, sc * (0.7 + Math.random() * 0.5), sc * (0.75 + Math.random() * 0.5))
+          dummy.updateMatrix()
+          inst.setMatrixAt(k, dummy.matrix)
+        }
+        inst.instanceMatrix.needsUpdate = true
+        pl.root.add(inst)
+        pl.belts.push(inst)
+      }
+    })
+  }
+
   const io = new IntersectionObserver(([e]) => {
     onScreen = e.isIntersecting
-    if (onScreen) flushBakes()
-    if (onScreen) play()
-    else pause()
+    if (onScreen) {
+      flushBakes()
+      if (!kitRequested) {
+        kitRequested = true
+        loadPlanetKit().then((kit) => {
+          if (kit && !stopped) attachPlanetKit(kit)
+        })
+      }
+      play()
+    } else {
+      pause()
+    }
   })
   io.observe(canvas)
   const onVisibility = () => (document.hidden ? pause() : play())
@@ -710,7 +787,13 @@ export function createVoyage(
       scene.traverse((o) => {
         if (o.userData.sharedSuit) return
         const m = o as THREE.Mesh
-        if (m.geometry && m.geometry !== sharedShardGeo && m.geometry !== sharedDroneGeo && m.geometry !== sharedMoonGeo) {
+        if (
+          m.geometry &&
+          !m.geometry.userData.sharedPlanetKit &&
+          m.geometry !== sharedShardGeo &&
+          m.geometry !== sharedDroneGeo &&
+          m.geometry !== sharedMoonGeo
+        ) {
           m.geometry.dispose()
         }
         const mat = m.material as THREE.Material | THREE.Material[] | undefined
