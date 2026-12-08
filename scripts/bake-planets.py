@@ -975,11 +975,11 @@ def renormalize_normals(normal_rgba: np.ndarray) -> np.ndarray:
 
 
 def quantize_alpha_mask(mask: np.ndarray, levels: int = 31) -> np.ndarray:
-    """Cleanly quantizes lossless WebP alpha masks (snapping flats to 0/1) for 3-4x better compression with zero edge loss."""
+    """Packs masks into Safari/iOS-safe 0.50..1.0 alpha (preserves >=7-bit RGB under WebKit CGImage premultiply)."""
     m = np.clip(mask, 0.0, 1.0)
     m = np.where(m < 0.025, 0.0, np.where(m > 0.975, 1.0, m))
     m = np.round(m * levels) / float(levels)
-    return 0.02 + 0.98 * m
+    return 0.50 + 0.50 * m
 
 
 def save_webp(arr: np.ndarray, filepath: str, quality: int, has_alpha: bool):
@@ -1055,7 +1055,7 @@ def bake_all_planets(out_root: str):
             albedo_rgba_2k[..., :3] = albedo_srgb
             albedo_rgba_2k[..., 3] = quantize_alpha_mask(mask_2k, levels=23)
             albedo_rgba_1k = downsample_box2x(albedo_rgba_2k)
-            albedo_rgba_1k[..., 3] = quantize_alpha_mask((albedo_rgba_1k[..., 3] - 0.02) / 0.98, levels=23)
+            albedo_rgba_1k[..., 3] = quantize_alpha_mask((albedo_rgba_1k[..., 3] - 0.50) / 0.50, levels=23)
             p_stats["albedo.webp"] = save_webp(albedo_rgba_2k, os.path.join(planet_dir, "albedo.webp"), quality=84, has_alpha=True)
             p_stats["albedo-m.webp"] = save_webp(albedo_rgba_1k, os.path.join(planet_dir, "albedo-m.webp"), quality=80, has_alpha=True)
         else:
@@ -1528,8 +1528,8 @@ def render_preview_sheets(out_root: str, preview_dir: str, kit_objs):
         t_nrm = add_node(nt, "ShaderNodeTexImage")
         t_nrm.image = img_nrm
 
-        ao = map_range(nt, t_nrm.outputs["Alpha"], 0.02, 1.0, 0.0, 1.0)
-        mask = map_range(nt, t_alb.outputs["Alpha"], 0.02, 1.0, 0.0, 1.0)
+        ao = map_range(nt, t_nrm.outputs["Alpha"], 0.50, 1.0, 0.0, 1.0)
+        mask = map_range(nt, t_alb.outputs["Alpha"], 0.50, 1.0, 0.0, 1.0)
 
         ao_fac = mix_float(nt, ao, 0.45, 1.0)
         mul_n = add_node(nt, "ShaderNodeMix")

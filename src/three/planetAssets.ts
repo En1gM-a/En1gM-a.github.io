@@ -29,7 +29,8 @@ const PLANET_META: Record<PlanetSlug, PlanetAssetMeta> = {
 
 export function getPlanetTextureUrls(index: number, mobile: boolean): PlanetTextureUrls {
   const n = PLANET_SLUGS.length
-  const safe = ((Math.trunc(index) % n) + n) % n
+  const finite = Number.isFinite(index) ? Math.trunc(index) : 0
+  const safe = ((finite % n) + n) % n
   const slug = PLANET_SLUGS[safe]
   const meta = PLANET_META[slug]
   const suffix = mobile ? "-m.webp" : ".webp"
@@ -44,15 +45,30 @@ export function getPlanetTextureUrls(index: number, mobile: boolean): PlanetText
   }
 }
 
-/** Inverts the 0.02..1.0 safe alpha packing that prevents RGB zeroing on HTMLImageElement fallback. */
+/** Inverts the Safari/iOS-safe 0.50..1.0 alpha packing that preserves >=7-bit RGB under WebKit CGImage premultiply. */
 export function decodePackedAlpha(rawAlpha: number): number {
   if (!Number.isFinite(rawAlpha)) return 0
-  return Math.max(0, Math.min(1, (rawAlpha - 0.02) / 0.98))
+  return Math.max(0, Math.min(1, (rawAlpha - 0.5) / 0.5))
 }
 
 /** Defers WebP fetching past frame-0 shader warm-up so Steady landing boot downloads 0 KB. */
 export function shouldStartDeferredLoad(time: number, queued: boolean, started: boolean): boolean {
   return queued && !started && Number.isFinite(time) && time > 0.05
+}
+
+/** Throttles GPU texture binding/upload to strictly 1 ready planet pack per animation frame. */
+export function claimFrameUploadSlot(lastUploadedTime: number, currentTime: number): boolean {
+  if (!Number.isFinite(currentTime)) return false
+  if (lastUploadedTime < 0) return true
+  return Math.abs(currentTime - lastUploadedTime) > 1e-4
+}
+
+/** Bypasses createImageBitmap on Safari/iOS WebKit where premultiplyAlpha:"none" can be ignored during WebGL upload. */
+export function shouldPreferImageBitmap(userAgent: string): boolean {
+  if (!userAgent) return true
+  const isAppleWebKit = /AppleWebKit/i.test(userAgent) && !/Chrome|Chromium|Edg|OPR|Android|Firefox|FxiOS/i.test(userAgent)
+  const isIOS = /iPhone|iPad|iPod/i.test(userAgent)
+  return !(isAppleWebKit || isIOS)
 }
 
 export type OrbitProximityStep = {

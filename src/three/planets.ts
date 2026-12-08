@@ -1,6 +1,11 @@
 import * as THREE from "three"
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
-import { getPlanetTextureUrls, shouldStartDeferredLoad } from "./planetAssets"
+import {
+  claimFrameUploadSlot,
+  getPlanetTextureUrls,
+  shouldPreferImageBitmap,
+  shouldStartDeferredLoad,
+} from "./planetAssets"
 import type { Palette } from "./voyage"
 
 /**
@@ -109,7 +114,7 @@ const surfaceFragment = /* glsl */ `
   }
 
   float decodeMask(float rawA) {
-    return clamp((rawA - 0.02) / 0.98, 0.0, 1.0);
+    return clamp((rawA - 0.50) / 0.50, 0.0, 1.0);
   }
 
   // Oren-Nayar rough diffuse approximation for realistic planetary limb darkening & soft terminators
@@ -143,7 +148,7 @@ const surfaceFragment = /* glsl */ `
     k = (k * k) * 0.125;
     float gV = ndv / (ndv * (1.0 - k) + k);
     float gL = ndl / (ndl * (1.0 - k) + k);
-    float F = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+    float F = 0.04 + 0.96 * pow(1.0 - clamp(vdh, 0.0, 1.0), 5.0);
     return min((D * gV * gL * F) / max(4.0 * ndv * ndl, 0.001), 3.5) * ndl;
   }
 
@@ -183,7 +188,7 @@ const surfaceFragment = /* glsl */ `
     vec3 fallbackCol = mix(uA, uB, previewBand);
     fallbackCol = mix(fallbackCol, uC, smoothstep(0.68, 0.96, previewBand) * 0.35);
 
-    vec4 tex = uTexBlend > 0.001 ? texture2D(uMap, uv) : vec4(fallbackCol, 0.02);
+    vec4 tex = uTexBlend > 0.001 ? texture2D(uMap, uv) : vec4(fallbackCol, 0.50);
     vec4 nrmSample = uTexBlend > 0.001 ? texture2D(uNormalMap, uv) : vec4(0.5, 0.5, 1.0, 1.0);
 
     vec3 baseAlbedo = mix(fallbackCol, tex.rgb, uTexBlend);
@@ -238,8 +243,8 @@ const surfaceFragment = /* glsl */ `
     // Analytical ring eclipse shadow + sun-tangent projected cloud shadow on living worlds
     float shadow = ringShadow();
     if (uKind == 1 && uCloudReady > 0.5) {
-      // Project shadow slightly opposite the sun's tangent direction so clouds visibly float over terrain
-      vec2 sunShift = vec2(-dot(L, Tv), -dot(L, Bv)) * 0.0055;
+      // Shift cloud lookup sunward along local tangent so clouds cast shadows away from the sun
+      vec2 sunShift = vec2(dot(L, Tv), dot(L, Bv)) * 0.0055;
       vec2 cuv = vec2(vUv.x + uTime * 0.0036, vUv.y) + sunShift;
       vec3 cSample = texture2D(uCloudMap, cuv).rgb;
       float cDens = clamp(cSample.r + cSample.g * 0.45, 0.0, 1.0);
@@ -260,9 +265,9 @@ const surfaceFragment = /* glsl */ `
       float oceanGlint = mix(0.14, 1.15, surfaceMask);
       col += vec3(1.0, 0.95, 0.86) * specAmt * oceanGlint;
 
-      // Coastal lowland metropolitan light clusters on the dark hemisphere (never on ocean or high peaks)
+      // Coastal lowland metropolitan light clusters on the dark hemisphere (never on ocean, fallback, or high peaks)
       float slope = length(tN.xy);
-      float habitable = (1.0 - surfaceMask) * smoothstep(0.45, 0.12, slope) * smoothstep(0.76, 0.55, abs(sp.y));
+      float habitable = (1.0 - surfaceMask) * uTexBlend * smoothstep(0.45, 0.12, slope) * smoothstep(0.76, 0.55, abs(sp.y));
       vec2 grid = floor(vUv * vec2(1280.0, 640.0));
       float cluster = smoothstep(0.48, 0.78, noise3(sp * 16.0 + vec3(2.3, 5.1, 1.7)));
       float city = step(0.972, hash2(grid)) * cluster * habitable;
@@ -297,15 +302,15 @@ const surfaceFragment = /* glsl */ `
       }
     }
 
-    // Physical warm Rayleigh sunset terminator scattering band
-    float term = smoothstep(-0.20, 0.03, ndlSmooth) * (1.0 - smoothstep(0.03, 0.34, ndlSmooth));
-    vec3 sunset = mix(uAtmo, vec3(1.0, 0.44, 0.16), uKind == 1 ? 0.64 : uKind == 2 ? 0.48 : 0.28);
-    col += sunset * term * shadow * 0.24;
+    // Delicate linear-space Rayleigh sunset terminator band (never washes out geology or cloud bands)
+    float term = smoothstep(-0.12, 0.04, ndlSmooth) * (1.0 - smoothstep(0.04, 0.22, ndlSmooth));
+    vec3 sunset = mix(uAtmo, vec3(1.0, 0.42, 0.14), uKind == 1 ? 0.68 : uKind == 2 ? 0.52 : 0.28);
+    col += sunset * term * shadow * 0.055;
 
-    // Inner atmospheric Rayleigh horizon limb + anime.js orbital lock/approach energy swell
-    float fresnel = pow(1.0 - max(dot(Ngeom, V), 0.0), 3.1);
-    float sunLimb = 0.10 + 0.98 * smoothstep(-0.26, 0.62, ndlSmooth);
-    col += uAtmo * fresnel * sunLimb * (0.78 + uBoost * 0.72);
+    // Crisp linear-space Rayleigh horizon limb + anime.js orbital lock/approach energy swell
+    float fresnel = pow(1.0 - clamp(dot(Ngeom, V), 0.0, 1.0), 3.8);
+    float sunLimb = 0.03 + 0.97 * smoothstep(-0.22, 0.58, ndlSmooth);
+    col += uAtmo * fresnel * sunLimb * (0.28 + uBoost * 0.38);
 
     gl_FragColor = vec4(col, uOpacity);
     #include <tonemapping_fragment>
@@ -386,14 +391,14 @@ const atmoFragment = /* glsl */ `
     float ndv = clamp(dot(n, V), 0.0, 1.0);
     float shell = pow(ndv, 3.3) * smoothstep(0.0, 0.24, ndv);
     float ndl = dot(n, L);
-    float lit = 0.09 + 0.95 * smoothstep(-0.34, 0.54, ndl);
+    float lit = 0.035 + 0.965 * smoothstep(-0.32, 0.54, ndl);
     // Warm amber-crimson sunset scatter along the terminator limb + forward Mie crescent halo
-    float term = smoothstep(-0.26, 0.04, ndl) * (1.0 - smoothstep(0.04, 0.36, ndl));
-    float cosTheta = max(dot(-V, L), 0.0);
-    float mie = pow(cosTheta, 5.0) * 0.52;
-    vec3 rayleigh = mix(uAtmo, vec3(1.0), pow(ndv, 5.5) * 0.32);
-    vec3 col = mix(rayleigh, vec3(1.0, 0.50, 0.22), term * 0.38) * (lit + mie) * (1.30 + uBoost * 0.85);
-    float alpha = clamp(shell * (lit + mie * 0.85) * (0.94 + uBoost * 0.42) * uOpacity, 0.0, 1.0);
+    float term = smoothstep(-0.22, 0.04, ndl) * (1.0 - smoothstep(0.04, 0.30, ndl));
+    float cosTheta = clamp(dot(-V, L), 0.0, 1.0);
+    float mie = pow(cosTheta, 5.0) * 0.45;
+    vec3 rayleigh = mix(uAtmo, vec3(1.0), pow(ndv, 5.5) * 0.28);
+    vec3 col = mix(rayleigh, vec3(1.0, 0.46, 0.18), term * 0.34) * (lit + mie) * (1.12 + uBoost * 0.75);
+    float alpha = clamp(shell * (lit + mie * 0.80) * (0.86 + uBoost * 0.40) * uOpacity, 0.0, 1.0);
     gl_FragColor = vec4(col * alpha, alpha);
   }
 `
@@ -617,7 +622,7 @@ const ringBeltFragment = /* glsl */ `
     float ndl = max(dot(N, L), 0.0);
     vec3 H = normalize(L + V);
     float iceGlint = pow(max(dot(N, H), 0.0), 42.0) * shadow;
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.6) * (0.25 + 0.75 * shadow);
+    float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.6) * (0.25 + 0.75 * shadow);
 
     vec3 col = uColor * vAo * (0.04 + ndl * shadow * 1.28);
     col += vec3(0.95, 0.98, 1.0) * iceGlint * 0.85;
@@ -850,7 +855,8 @@ function loadDecodedImage(url: string): Promise<DecodedImage | null> {
       const res = await fetch(url)
       if (!res.ok) return null
       const blob = await res.blob()
-      if (typeof createImageBitmap === "function") {
+      const ua = typeof navigator !== "undefined" ? navigator.userAgent : ""
+      if (typeof createImageBitmap === "function" && shouldPreferImageBitmap(ua)) {
         try {
           // imageOrientation: 'flipY' aligns WebGL2 ImageBitmap upload identically to tex.flipY = true
           const bmp = await createImageBitmap(blob, {
@@ -860,7 +866,7 @@ function loadDecodedImage(url: string): Promise<DecodedImage | null> {
           })
           return { source: bmp, isBitmap: true }
         } catch {
-          // Older Safari/WebKit fallback without createImageBitmap options
+          // Fallback without createImageBitmap options
         }
       }
       const objUrl = URL.createObjectURL(blob)
@@ -877,11 +883,15 @@ function loadDecodedImage(url: string): Promise<DecodedImage | null> {
         URL.revokeObjectURL(objUrl)
       }
     } catch {
+      rawImageCache.delete(url)
       return null
     }
   })()
 
   rawImageCache.set(url, promise)
+  promise.then((res) => {
+    if (!res) rawImageCache.delete(url)
+  })
   return promise
 }
 
@@ -909,7 +919,42 @@ function makeRendererTexture(decoded: DecodedImage, srgb: boolean, anisotropy: n
 export function createPlanetBaker(renderer: THREE.WebGLRenderer, { mobile }: { mobile: boolean }) {
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
   const ownedTextures: THREE.Texture[] = []
+  type PendingPack = {
+    look: PlanetLook
+    alb: DecodedImage
+    nrm: DecodedImage
+    cld: DecodedImage | null
+    hasMask: boolean
+    onBound: () => void
+  }
+  const pendingPacks: PendingPack[] = []
+  let lastBindTime = -1
   let disposed = false
+
+  const flushOnePack = (t: number) => {
+    if (disposed || pendingPacks.length === 0) return
+    if (!claimFrameUploadSlot(lastBindTime, t)) return
+    const next = pendingPacks.shift()!
+    lastBindTime = t
+
+    const albTex = makeRendererTexture(next.alb, true, anisotropy)
+    const nrmTex = makeRendererTexture(next.nrm, false, anisotropy)
+    ownedTextures.push(albTex, nrmTex)
+
+    next.look.surface.uniforms.uMap.value = albTex
+    next.look.surface.uniforms.uNormalMap.value = nrmTex
+    next.look.surface.uniforms.uHasMask.value = next.hasMask ? 1 : 0
+
+    if (next.cld && next.look.clouds) {
+      const cldTex = makeRendererTexture(next.cld, false, anisotropy)
+      ownedTextures.push(cldTex)
+      next.look.clouds.uniforms.uMap.value = cldTex
+      next.look.clouds.uniforms.uReady.value = 1
+      next.look.surface.uniforms.uCloudMap.value = cldTex
+      next.look.surface.uniforms.uCloudReady.value = 1
+    }
+    next.onBound()
+  }
 
   return {
     ready: Promise.resolve(),
@@ -928,23 +973,16 @@ export function createPlanetBaker(renderer: THREE.WebGLRenderer, { mobile }: { m
 
         Promise.all([pAlb, pNrm, pCld]).then(([alb, nrm, cld]) => {
           if (disposed || !alb || !nrm) return
-          const albTex = makeRendererTexture(alb, true, anisotropy)
-          const nrmTex = makeRendererTexture(nrm, false, anisotropy)
-          ownedTextures.push(albTex, nrmTex)
-
-          look.surface.uniforms.uMap.value = albTex
-          look.surface.uniforms.uNormalMap.value = nrmTex
-          look.surface.uniforms.uHasMask.value = urls.hasAlbedoMask ? 1 : 0
-
-          if (cld && look.clouds) {
-            const cldTex = makeRendererTexture(cld, false, anisotropy)
-            ownedTextures.push(cldTex)
-            look.clouds.uniforms.uMap.value = cldTex
-            look.clouds.uniforms.uReady.value = 1
-            look.surface.uniforms.uCloudMap.value = cldTex
-            look.surface.uniforms.uCloudReady.value = 1
-          }
-          readyToFade = true
+          pendingPacks.push({
+            look,
+            alb,
+            nrm,
+            cld,
+            hasMask: urls.hasAlbedoMask,
+            onBound: () => {
+              readyToFade = true
+            },
+          })
         })
       }
 
@@ -953,6 +991,7 @@ export function createPlanetBaker(renderer: THREE.WebGLRenderer, { mobile }: { m
         if (shouldStartDeferredLoad(t, true, started)) {
           startFetch()
         }
+        flushOnePack(t)
         if (readyToFade) {
           if (boundAt < 0) boundAt = t
           const blend = Math.min(1, Math.max(0.08, (t - boundAt) / 0.35))
@@ -963,6 +1002,7 @@ export function createPlanetBaker(renderer: THREE.WebGLRenderer, { mobile }: { m
     },
     dispose: () => {
       disposed = true
+      pendingPacks.length = 0
       for (const tex of ownedTextures) tex.dispose()
       ownedTextures.length = 0
     },
@@ -1014,11 +1054,15 @@ export function loadPlanetKit(): Promise<PlanetKit | null> {
         if (moonRocky && moonIcy && sA && sB && sC) {
           resolve({ moonRocky, moonIcy, ringShards: [sA, sB, sC] })
         } else {
+          kitPromise = null
           resolve(null)
         }
       },
       undefined,
-      () => resolve(null),
+      () => {
+        kitPromise = null
+        resolve(null)
+      },
     )
   })
   return kitPromise
