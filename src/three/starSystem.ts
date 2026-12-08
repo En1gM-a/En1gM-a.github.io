@@ -1,7 +1,16 @@
 import * as THREE from "three"
+import { animate, createTimeline } from "animejs"
 import { projects } from "../data/content"
 import { createAstronaut, type Astronaut } from "./astronaut"
-import { createPlanetBaker, createPlanetLook, type PlanetLook } from "./planets"
+import { getPlanetTextureUrls, stepOrbitProximity } from "./planetAssets"
+import {
+  createPlanetBaker,
+  createPlanetLook,
+  createRingBeltMaterial,
+  loadPlanetKit,
+  type PlanetKit,
+  type PlanetLook,
+} from "./planets"
 import { STAR_LANDMARKS } from "./starSystemLayout"
 import { canBakeNextPlanet } from "./flightGuards"
 
@@ -147,17 +156,32 @@ const bhEinsteinFragment = /* glsl */ `
   }
 `
 
+type PlanetAnim = ReturnType<typeof createTimeline> | ReturnType<typeof animate>
+
 type PlanetEntry = {
   root: THREE.Group
   mesh: THREE.Mesh
   moonPivot: THREE.Group
   moonMesh: THREE.Mesh
   look: PlanetLook
+  center: THREE.Vector3
+  radius: number
+  orbitRadius: number
   lightW: THREE.Vector3
   lightV: THREE.Vector3
   projectIndex: number
   spin: number
   moonSpeed: number
+  hasRing: boolean
+  ringInner: number
+  ringOuter: number
+  ringQuat: THREE.Quaternion
+  belts: THREE.InstancedMesh[]
+  beltMat: THREE.ShaderMaterial | null
+  beltSpeed: number
+  nearOrbit: boolean
+  boostState: { boost: number; spinKick: number }
+  activeAnim: PlanetAnim | null
   baked: boolean
   fadeIn: number
 }
@@ -177,11 +201,12 @@ export function createStarSystem(
   const disposableGeos: THREE.BufferGeometry[] = []
   const disposableMats: THREE.Material[] = []
 
-  // Shared planet baker (bakes 1 planet per frame on demand so entering Flight Mode stays locked at 60fps)
+  // Shared planet baker (staggered 1 planet per frame on demand so entering Flight Mode stays locked at 60fps)
   const baker = createPlanetBaker(renderer, { mobile })
-  const segs: [number, number] = mobile ? [40, 28] : [64, 48]
+  const segs: [number, number] = mobile ? [40, 28] : [80, 60]
   const sharedMoonGeo = new THREE.SphereGeometry(1, mobile ? 18 : 28, mobile ? 14 : 20)
   disposableGeos.push(sharedMoonGeo)
+  const dummy = new THREE.Object3D()
 
   const planets: PlanetEntry[] = []
 
@@ -263,11 +288,24 @@ export function createStarSystem(
       moonPivot,
       moonMesh,
       look,
+      center,
+      radius,
+      orbitRadius: lm.orbitRadius,
       lightW,
       lightV,
       projectIndex: idx,
       spin: 0.045 + (idx % 3) * 0.014,
       moonSpeed: (0.16 + (idx % 3) * 0.05) * side,
+      hasRing,
+      ringInner: inner,
+      ringOuter: outer,
+      ringQuat,
+      belts: [],
+      beltMat: null,
+      beltSpeed: pal.wip ? 0.16 : 0.038,
+      nearOrbit: false,
+      boostState: { boost: 0, spinKick: 0 },
+      activeAnim: null,
       baked: false,
       fadeIn: 0,
     })
@@ -383,7 +421,47 @@ export function createStarSystem(
   }
 
   let nextBakeIndex = 0
+  let kitRequested = false
   const lookZero = { x: 0, y: 0 }
+
+  const attachPlanetKit = (kit: PlanetKit) => {
+    if (disposed) return
+    const shardsPerVariant = mobile ? 20 : 46
+    for (const p of planets) {
+      const meta = getPlanetTextureUrls(p.projectIndex, mobile)
+      p.moonMesh.geometry = meta.moonStyle === "icy" ? kit.moonIcy : kit.moonRocky
+
+      const proj = projects[p.projectIndex]
+      if (!p.hasRing || !proj || p.belts.length > 0) continue
+      const pal = proj.planet.palette
+      const beltMat = createRingBeltMaterial(pal, p.center, p.radius, p.lightW)
+      beltMat.uniforms.uOpacity.value = 0
+      p.beltMat = beltMat
+      disposableMats.push(beltMat)
+
+      for (let v = 0; v < kit.ringShards.length; v++) {
+        const inst = new THREE.InstancedMesh(kit.ringShards[v], beltMat, shardsPerVariant)
+        inst.quaternion.copy(p.ringQuat)
+        for (let k = 0; k < shardsPerVariant; k++) {
+          const ang = Math.random() * Math.PI * 2
+          let u = Math.random()
+          // Respect the Cassini division so boulders never float inside the clean gap
+          if (Math.abs(u - 0.58) < 0.055) u = u < 0.58 ? 0.48 : 0.68
+          const rr = p.ringInner + u * (p.ringOuter - p.ringInner)
+          const thickness = (Math.random() - 0.5) * p.radius * 0.045
+          dummy.position.set(Math.cos(ang) * rr, Math.sin(ang) * rr, thickness)
+          dummy.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28)
+          const sc = p.radius * (0.0055 + Math.pow(Math.random(), 2.3) * 0.015)
+          dummy.scale.set(sc, sc * (0.68 + Math.random() * 0.5), sc * (0.72 + Math.random() * 0.5))
+          dummy.updateMatrix()
+          inst.setMatrixAt(k, dummy.matrix)
+        }
+        inst.instanceMatrix.needsUpdate = true
+        p.root.add(inst)
+        p.belts.push(inst)
+      }
+    }
+  }
 
   return {
     root,
@@ -393,6 +471,13 @@ export function createStarSystem(
       const vis = Math.min(1, Math.max(0, visibility))
       root.visible = vis > 0.005
       if (!root.visible) return
+
+      if (allowBake && !kitRequested) {
+        kitRequested = true
+        loadPlanetKit().then((kit) => {
+          if (kit && !disposed) attachPlanetKit(kit)
+        })
+      }
 
       // Staggered lazy bake: strictly 1 planet per animation frame while Space Flight is active (aborts on early exit)
       if (canBakeNextPlanet(disposed, root.visible, allowBake, nextBakeIndex, planets.length)) {
@@ -407,16 +492,46 @@ export function createStarSystem(
 
       for (let i = 0; i < planets.length; i++) {
         const p = planets[i]
-        p.lightV.copy(p.lightW).transformDirection(camera.matrixWorldInverse)
+        p.lightV.copy(p.lightW).transformDirection(camera.matrixWorldInverse).normalize()
         p.look.setTime(time)
         if (p.baked) {
           p.fadeIn = Math.min(1, p.fadeIn + Math.max(0.016, dt) * 2.8)
         }
-        p.look.setOpacity(vis * p.fadeIn)
+        const op = vis * p.fadeIn
+        p.look.setOpacity(op)
+
+        // anime.js v4 orbital proximity response (atmosphere swell, ring glint, subtle rotational settle)
         if (!reduce) {
-          p.mesh.rotation.y += dt * p.spin
+          const dist = camera.position.distanceTo(p.center)
+          const prox = stepOrbitProximity(p.nearOrbit, dist, p.orbitRadius * 1.42, p.orbitRadius * 1.85)
+          p.nearOrbit = prox.near
+          if (prox.entered) {
+            p.activeAnim?.cancel()
+            const tl = createTimeline()
+            tl.add(p.boostState, { boost: 0.72, spinKick: 0.22, duration: 340, ease: "outQuad" }, 0).add(
+              p.boostState,
+              { boost: 0.18, spinKick: 0, duration: 900, ease: "outExpo" },
+              340,
+            )
+            p.activeAnim = tl
+          } else if (prox.exited) {
+            p.activeAnim?.cancel()
+            p.activeAnim = animate(p.boostState, { boost: 0, spinKick: 0, duration: 520, ease: "outExpo" })
+          }
+        }
+        p.look.setBoost(p.boostState.boost)
+        if (p.beltMat) {
+          p.beltMat.uniforms.uOpacity.value = op
+          p.beltMat.uniforms.uBoost.value = p.boostState.boost
+        }
+
+        if (!reduce) {
+          p.mesh.rotation.y += dt * (p.spin + p.boostState.spinKick)
           p.moonPivot.rotation.y += dt * p.moonSpeed
           p.moonMesh.rotation.y += dt * 0.22
+          for (let b = 0; b < p.belts.length; b++) {
+            p.belts[b].rotation.z += dt * p.beltSpeed
+          }
         }
       }
 
@@ -443,9 +558,15 @@ export function createStarSystem(
     dispose: () => {
       disposed = true
       baker.dispose()
-      for (const p of planets) p.look.dispose()
+      for (const p of planets) {
+        p.activeAnim?.cancel()
+        p.activeAnim = null
+        p.look.dispose()
+      }
       planets.length = 0
-      for (const g of disposableGeos) g.dispose()
+      for (const g of disposableGeos) {
+        if (!g.userData.sharedPlanetKit) g.dispose()
+      }
       for (const m of disposableMats) m.dispose()
       if (evaAstro) {
         evaAstro.root.traverse((o) => {
