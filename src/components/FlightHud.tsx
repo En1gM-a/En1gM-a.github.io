@@ -7,6 +7,7 @@ import { soundEngine } from "../audio/engine"
 import { useAudio } from "../audio/useAudio"
 import {
   canBeginCanvasDrag,
+  clampMarkerPosition,
   formatBoostLabel,
   getLandmarkMarkerState,
   shouldInterceptFlightKey,
@@ -193,11 +194,10 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
         el.setAttribute("aria-hidden", state.ariaHidden)
 
         if (state.show) {
-          const px = lm.x * w
-          const py = lm.y * h
+          const pos = clampMarkerPosition(lm.x, lm.y, w, h)
           el.style.opacity = isCandidate ? "1" : lm.dist < 45 ? "0.88" : "0.52"
           el.style.pointerEvents = "auto"
-          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%) scale(${isCandidate ? "1.06" : "0.94"})`
+          el.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${isCandidate ? "1.06" : "0.94"})`
           const dEl = markerDistRefs.current[i]
           if (dEl) dEl.textContent = `${lm.dist.toFixed(1)} AU`
         } else {
@@ -552,7 +552,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
             >
               <span
                 className={`relative grid place-items-center transition-all duration-200 ${
-                  isCandidate ? "size-11 rounded-lg border bg-void/40 backdrop-blur-xs" : "size-5"
+                  isCandidate ? "size-11 rounded-lg border bg-void/70" : "size-5"
                 }`}
                 style={{
                   borderColor: isCandidate ? lm.accent : "transparent",
@@ -567,7 +567,7 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
                   }}
                 />
               </span>
-              <span className="flex items-center gap-1.5 rounded-full border border-white/15 bg-void/72 px-2.5 py-0.5 font-mono text-[10px] tracking-[0.14em] text-ink uppercase backdrop-blur-md">
+              <span className="flex items-center gap-1.5 rounded-full border border-white/15 bg-void/86 px-2.5 py-0.5 font-mono text-[10px] tracking-[0.14em] text-ink uppercase">
                 <span style={{ color: lm.accent }}>[{lm.hotkey}]</span>
                 <span>{lm.label}</span>
                 <span
@@ -581,8 +581,11 @@ export function FlightHud({ onExit, onJumpSection }: Props) {
               </span>
               {isCandidate && (
                 <span
-                  className="rounded-full border px-2.5 py-0.5 font-mono text-[9px] tracking-[0.18em] text-ink uppercase backdrop-blur-md"
-                  style={{ borderColor: `${lm.accent}88`, backgroundColor: `${lm.accent}22` }}
+                  className="rounded-full border px-2.5 py-0.5 font-mono text-[9px] tracking-[0.18em] text-ink uppercase"
+                  style={{
+                    borderColor: `${lm.accent}88`,
+                    background: `linear-gradient(${lm.accent}28, ${lm.accent}28), rgb(3 4 9 / 0.86)`,
+                  }}
                 >
                   [F] Orbit &amp; Scan
                 </span>

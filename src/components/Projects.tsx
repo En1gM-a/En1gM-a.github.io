@@ -16,6 +16,7 @@ import { ProjectPreview } from "./previews"
 import { galaxyBus } from "../three/bus"
 import { bootDone } from "../boot"
 import { soundEngine } from "../audio/engine"
+import { destinationOpacity } from "../uiGuards"
 import type { Voyage as VoyageScene } from "../three/voyage"
 import { archive, profile, projects, type Project } from "../data/content"
 
@@ -106,7 +107,7 @@ function Preview({ project, live = true }: { project: Project; live?: boolean })
   const ref = useRef<HTMLDivElement>(null)
   const play = useInView(ref, { amount: 0.35 }) && live
   return (
-    <div ref={ref} className="@container">
+    <div ref={ref} className="@container" style={{ visibility: live ? "visible" : "hidden" }}>
       <div className="relative aspect-[16/10] w-full transition-transform duration-300 ease-out hover:scale-[1.015]">
         <Fit>
           <ProjectPreview kind={project.preview} play={play} />
@@ -154,7 +155,7 @@ function Links({ project, className = "" }: { project: Project; className?: stri
         href={project.repo}
         target="_blank"
         rel="noreferrer"
-        className="flex h-11 items-center gap-2 rounded-full border border-line bg-void/40 px-5 text-sm backdrop-blur transition-colors hover:border-white/30 hover:bg-white/5"
+        className="flex h-11 items-center gap-2 rounded-full border border-line bg-void/65 px-5 text-sm transition-colors hover:border-white/30 hover:bg-white/10"
       >
         <GitHubIcon width={16} height={16} /> Source
         <span className="sr-only"> code for {project.name} (opens in new tab)</span>
@@ -197,7 +198,7 @@ function CompactDetails({ project, live }: { project: Project; live: boolean }) 
 
 /* ------------------------------------------------------------------ Voyage */
 
-/** One destination's content: drifts in from the distance on arrival, rushes past and blurs on departure */
+/** One destination's content: drifts in from the distance on arrival, glides past on departure */
 function Destination({
   project,
   index,
@@ -215,28 +216,20 @@ function Destination({
 }) {
   const planetRight = index % 2 === 0
   const d = useTransform(route, (v) => v - index)
-  const opacity = useTransform(() => {
-    const v = d.get()
-    const base = v < 0 ? smoothstep(-0.55, -0.12, v) : 1 - smoothstep(0.04, 0.38, v)
-    return index === 0 ? base * smoothstep(0.55, 1, entry.get()) : base
-  })
+  const opacity = useTransform(() => destinationOpacity(d.get(), entry.get(), index === 0))
   const scale = useTransform(d, (v) => (v < 0 ? 0.86 + 0.14 * smoothstep(-1, 0, v) : 1 + 0.2 * smoothstep(0, 0.7, v)))
   const y = useTransform(d, (v) => (v < 0 ? (1 - smoothstep(-1, 0, v)) * 40 : 0))
-  const filter = useTransform(d, (v) => {
-    const blur = v < 0 ? 1 - smoothstep(-0.5, -0.06, v) : smoothstep(0.03, 0.35, v)
-    return `blur(${(blur * 14).toFixed(2)}px)`
-  })
   const pointerEvents = useTransform(d, (v) => (Math.abs(v) < 0.25 ? "auto" : "none"))
-  // Only the stop on screen (and the next while travelling to it) plays its demo, so one clip loads at a time
-  const [near, setNear] = useState(() => Math.abs(d.get()) < 0.6)
-  useMotionValueEvent(d, "change", (v) => setNear(Math.abs(v) < 0.6))
+  // Only the stop on screen (and the next while travelling to it) shows/plays its preview
+  const [near, setNear] = useState(() => Math.abs(d.get()) < 0.72)
+  useMotionValueEvent(d, "change", (v) => setNear(Math.abs(v) < 0.72))
 
   if (!wide)
     return (
       <motion.article
         aria-labelledby={`planet-${index}`}
         onFocusCapture={() => onFocusTravel(index)}
-        style={{ opacity, scale, y, filter, pointerEvents }}
+        style={{ opacity, scale, y, pointerEvents }}
         className="gutter absolute inset-x-0 bottom-20 flex flex-col"
       >
         <p id={`planet-${index}`} className="label mb-2 text-cyan">
@@ -250,7 +243,7 @@ function Destination({
     <motion.article
       aria-labelledby={`planet-${index}`}
       onFocusCapture={() => onFocusTravel(index)}
-      style={{ opacity, scale, y, filter, pointerEvents }}
+      style={{ opacity, scale, y, pointerEvents }}
       className="gutter absolute inset-0 grid grid-cols-12 items-center gap-8 pt-28 pb-24 xl:gap-10"
     >
       {/* The planet owns a third of the screen on its side; details and preview share the rest */}
@@ -474,7 +467,7 @@ function Voyage({ wide }: { wide: boolean }) {
               type="button"
               onClick={() => setInspecting((v) => !v)}
               aria-pressed={inspecting}
-              className={`label flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-[10px] backdrop-blur-md transition-colors ${
+              className={`label flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-[10px] backdrop-blur-md transition-colors ${
                 inspecting
                   ? "border-cyan/70 bg-cyan/15 text-ink"
                   : "border-white/20 bg-void/70 text-dim hover:border-cyan/55 hover:text-ink"
@@ -494,7 +487,7 @@ function Voyage({ wide }: { wide: boolean }) {
           Warp <ChevronRight width={13} height={13} /> Planet {projects[next].planet.name}
         </motion.p>
 
-        <nav aria-label="Project destinations" className="gutter absolute inset-x-0 bottom-7">
+        <nav aria-label="Project destinations" className="gutter absolute inset-x-0 bottom-6 lg:bottom-8">
           <div className="relative mx-auto max-w-3xl">
             <div className="absolute top-[22px] right-[22px] left-[22px] h-px bg-line" />
             <motion.div className="absolute top-[22px] left-[22px] h-px w-[calc(100%-44px)] origin-left bg-cyan/70" style={{ scaleX: fill }} />
@@ -508,14 +501,20 @@ function Voyage({ wide }: { wide: boolean }) {
                       travelTo(i)
                     }}
                     aria-current={active === i ? "step" : undefined}
-                    className="group flex size-11 flex-col items-center justify-center"
+                    className="group relative flex size-11 items-center justify-center"
                   >
                     <span
                       className={`size-2.5 rounded-full border transition-[transform,background-color,border-color] duration-300 ${
                         active === i ? "scale-125 border-cyan bg-cyan" : "border-white/40 bg-void group-hover:border-cyan/70"
                       }`}
                     />
-                    <span className={`label mt-2 hidden text-[9px] whitespace-nowrap lg:block ${active === i ? "text-ink" : ""}`}>{p.planet.name}</span>
+                    <span
+                      className={`label pointer-events-none absolute top-9 left-1/2 hidden -translate-x-1/2 text-[9px] whitespace-nowrap lg:block ${
+                        active === i ? "text-ink" : ""
+                      }`}
+                    >
+                      {p.planet.name}
+                    </span>
                     <span className="sr-only"> — travel to {p.name}</span>
                   </button>
                 </li>

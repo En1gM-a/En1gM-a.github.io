@@ -203,7 +203,7 @@ export function Contact() {
                     setFinish(f.id)
                   }}
                   aria-pressed={finish === f.id}
-                  className={`min-h-8 rounded-full border px-3 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${
+                  className={`min-h-11 rounded-full border px-2.5 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors sm:px-3 ${
                     finish === f.id ? "border-cyan/45 bg-cyan/20 text-ink" : "border-transparent text-dim hover:text-ink"
                   }`}
                 >

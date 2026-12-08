@@ -133,3 +133,24 @@ export function canBeginCanvasDrag({
 }): boolean {
   return pointerType !== "touch" && button === 0 && !onInteractive
 }
+
+/**
+ * Clamp projected 3D landmark marker coordinates inside safe viewport padding
+ * so centered HUD badges never clip past screen edges or under cockpit bars.
+ */
+export function clampMarkerPosition(
+  normX: number,
+  normY: number,
+  width: number,
+  height: number,
+  padX = 88,
+  padTop = 74,
+  padBottom = 96,
+): { x: number; y: number } {
+  const safeX = Math.min(padX, width * 0.25)
+  const safeTop = Math.min(padTop, height * 0.35)
+  const safeBottom = Math.min(padBottom, height * 0.35)
+  const x = Math.min(width - safeX, Math.max(safeX, normX * width))
+  const y = Math.min(height - safeBottom, Math.max(safeTop, normY * height))
+  return { x, y }
+}

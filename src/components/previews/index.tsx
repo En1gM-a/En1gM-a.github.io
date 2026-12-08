@@ -27,8 +27,14 @@ function Demo({ src, poster, play }: { src: string; poster: string; play: boolea
   useEffect(() => {
     const video = ref.current
     if (!video) return
-    if (play && !reduce) video.play().catch(() => {})
-    else video.pause()
+    if (!play || reduce) {
+      video.pause()
+      return
+    }
+    const id = window.setTimeout(() => {
+      video.play().catch(() => {})
+    }, 180)
+    return () => window.clearTimeout(id)
   }, [play, reduce])
   return (
     <video
