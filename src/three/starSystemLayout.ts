@@ -1,5 +1,11 @@
 export type LandmarkKind = "core" | "eva" | "relay" | "planet" | "blackhole"
 
+export type CruiseFocusConfig = {
+  focusRange: number
+  slowRange: number
+  gazeStrength: number
+}
+
 export type StarLandmark = {
   id: string
   hotkey: string
@@ -15,6 +21,7 @@ export type StarLandmark = {
   projectIndex?: number
   tidalRadius?: number
   captureRadius?: number
+  cruiseFocus?: CruiseFocusConfig
 }
 
 /** Outer spherical sector boundary beyond which soft autopilot steers the ship gently back inward */
@@ -27,7 +34,7 @@ export const PILOT_RELAY_POS: [number, number, number] = [-24, 5.2, 19]
  * Curated 10-landmark playable star system encircling the radius-11.5 spiral galaxy.
  * Every outer landmark clears the galaxy disc (>= 22u from origin) with >= 12u pairwise separation.
  */
-export const STAR_LANDMARKS: readonly StarLandmark[] = [
+const BASE_STAR_LANDMARKS: readonly StarLandmark[] = [
   {
     id: "core",
     hotkey: "1",
@@ -168,11 +175,17 @@ export const STAR_LANDMARKS: readonly StarLandmark[] = [
   },
 ] as const
 
-export type CruiseFocusStop = {
+export const STAR_LANDMARKS: readonly StarLandmark[] = BASE_STAR_LANDMARKS.map((lm) => ({
+  ...lm,
+  cruiseFocus: {
+    focusRange: lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15,
+    slowRange: lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55,
+    gazeStrength: lm.kind === "blackhole" ? 0.95 : lm.kind === "core" ? 0.84 : 0.94,
+  },
+}))
+
+export type CruiseFocusStop = CruiseFocusConfig & {
   landmarkId: string
-  focusRange: number
-  slowRange: number
-  gazeStrength: number
 }
 
 /**
@@ -196,12 +209,10 @@ export const CRUISE_WAYPOINTS: readonly [number, number, number][] = [
   [-11.8, -0.6, 22.0], // Medica emerald continents & ocean glint flyby
 ] as const
 
-/** Per-landmark Autopilot Cruise gaze-tracking and slow-down linger envelopes for all 10 elements */
+/** Per-landmark Autopilot Cruise gaze-tracking and slow-down linger envelopes (projected directly from STAR_LANDMARKS) */
 export const CRUISE_TOUR_STOPS: readonly CruiseFocusStop[] = STAR_LANDMARKS.map((lm) => ({
   landmarkId: lm.id,
-  focusRange: lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15,
-  slowRange: lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55,
-  gazeStrength: lm.kind === "blackhole" ? 0.88 : lm.kind === "core" ? 0.72 : 0.84,
+  ...lm.cruiseFocus!,
 }))
 
 export function getLandmarkById(id: string): StarLandmark | undefined {

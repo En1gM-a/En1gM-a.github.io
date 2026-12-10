@@ -1,5 +1,5 @@
 import * as THREE from "three"
-import type { LandmarkKind, StarLandmark } from "./starSystemLayout"
+import type { CruiseFocusConfig, CruiseFocusStop, LandmarkKind, StarLandmark } from "./starSystemLayout"
 
 export type PilotSubMode = "cruise" | "manual" | "warp" | "orbit"
 
@@ -114,12 +114,22 @@ function wrapAngle(a: number): number {
 export function createFlightPilot(
   landmarks: readonly StarLandmark[],
   cruiseWaypoints: readonly [number, number, number][],
-  { mobile }: { mobile: boolean },
+  { mobile, tourStops }: { mobile: boolean; tourStops?: readonly CruiseFocusStop[] },
 ): FlightPilot {
   const cruisePts = cruiseWaypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
   const cruiseCurve = new THREE.CatmullRomCurve3(cruisePts, true, "centripetal")
   const cruiseLength = Math.max(1, cruiseCurve.getLength())
   const landmarkVecs = landmarks.map((l) => new THREE.Vector3(l.pos[0], l.pos[1], l.pos[2]))
+  const stopMap = tourStops ? new Map<string, CruiseFocusStop>(tourStops.map((s) => [s.landmarkId, s])) : null
+  const landmarkStops: readonly CruiseFocusConfig[] = landmarks.map(
+    (lm) =>
+      stopMap?.get(lm.id) ??
+      lm.cruiseFocus ?? {
+        focusRange: lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15,
+        slowRange: lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55,
+        gazeStrength: lm.kind === "blackhole" ? 0.95 : lm.kind === "core" ? 0.84 : 0.94,
+      },
+  )
   const bhIndex = landmarks.findIndex((l) => l.kind === "blackhole")
 
   const input: PilotControlInput = {
@@ -138,6 +148,7 @@ export function createFlightPilot(
   let cruiseU = 0
   let cruiseBlend = 0
   let cruiseBlendDuration = 1.25
+  let cruiseEntryClearedBh = true
   let cruiseSpeed = 6.5
   let cruiseBank = 0
   let yaw = 0
@@ -186,6 +197,8 @@ export function createFlightPilot(
   const tmpC = new THREE.Vector3()
   const cruiseTangent = new THREE.Vector3()
   const cruiseTangentAhead = new THREE.Vector3()
+  const cruiseTanPrev = new THREE.Vector3()
+  const cruiseTanNext = new THREE.Vector3()
   const cruiseGazeDir = new THREE.Vector3()
   const cruiseLookTarget = new THREE.Vector3()
   const projVec = new THREE.Vector3()
@@ -260,9 +273,27 @@ export function createFlightPilot(
     return bestU
   }
 
-  // Builds a safe elevated/deflected quadratic Bezier midpoint so enter() / resumeCruise() never cuts through a planet or Black Hole
+  // Zero-allocation unit tangent along closed Catmull-Rom spline (avoids Three.js Curve.getTangentAt allocations)
+  const sampleCruiseTangent = (u: number, out: THREE.Vector3): THREE.Vector3 => {
+    const eps = 0.002
+    cruiseCurve.getPointAt((u - eps + 1) % 1, cruiseTanPrev)
+    cruiseCurve.getPointAt((u + eps) % 1, cruiseTanNext)
+    out.subVectors(cruiseTanNext, cruiseTanPrev)
+    if (out.lengthSq() > 1e-8) out.normalize()
+    else out.set(0, 0, -1)
+    return out
+  }
+
+  // Builds a safe deflected quadratic Bezier midpoint so enter() / resumeCruise() never cuts through a planet or Black Hole
   const prepareCruiseEntry = (entryPos: THREE.Vector3, targetU: number) => {
     cruiseEntryPos.copy(entryPos)
+    if (bhIndex >= 0) {
+      const safeBhR = (landmarks[bhIndex].tidalRadius ?? 16) + 0.8
+      cruiseEntryClearedBh = entryPos.distanceTo(landmarkVecs[bhIndex]) >= safeBhR
+    } else {
+      cruiseEntryClearedBh = false
+    }
+
     cruiseCurve.getPointAt(targetU, tmpA)
     const chordDist = entryPos.distanceTo(tmpA)
     cruiseBlendDuration = 1.15 + clamp(chordDist / 38, 0, 1.35)
@@ -293,10 +324,10 @@ export function createFlightPilot(
             if (cruiseGazeDir.lengthSq() < 1e-4) cruiseGazeDir.set(1, 0, 0)
           }
           cruiseGazeDir.normalize()
-          // Quadratic Bezier midpoint sits halfway to ctrl -> push ctrl by 2x deficit + margin
+          // Quadratic Bezier midpoint sits halfway to ctrl -> push ctrl by 2.2x deficit + margin, matching vertical sign
           const push = (safeR - dist) * 2.2 + 4.5
           cruiseEntryCtrl.addScaledVector(cruiseGazeDir, push)
-          cruiseEntryCtrl.y += lm.kind === "blackhole" ? 4.0 : 2.0
+          cruiseEntryCtrl.y += (cruiseGazeDir.y >= 0 ? 1 : -1) * (lm.kind === "blackhole" ? 3.5 : 1.5)
         }
       }
     }
@@ -418,6 +449,8 @@ export function createFlightPilot(
   const resumeCruise = () => {
     orbitIdx = -1
     warpTargetIdx = -1
+    yawRate = 0
+    pitchRate = 0
     cruiseU = findNearestCruiseU(pos)
     cruiseBlend = 0
     cruiseSpeed = clamp(vel.length(), 4.5, 11.5)
@@ -440,6 +473,8 @@ export function createFlightPilot(
     // Sub-mode transitions driven by player input
     if (subMode === "cruise" && hasManualTakeoverInput()) {
       syncAnglesFromQuat(quat)
+      yawRate = 0
+      pitchRate = 0
       fwd.set(0, 0, -1).applyQuaternion(quat)
       vel.copy(fwd).multiplyScalar(clamp(cruiseSpeed, BASE_CRUISE_SPEED * 2.0, MAX_NORMAL_SPEED))
       subMode = "manual"
@@ -462,14 +497,16 @@ export function createFlightPilot(
 
     if (subMode === "cruise") {
       // Oriented close-flyby Grand Tour: variable arc-length pacing + subject-locked gaze + curvature banking
-      cruiseU = (cruiseU + (cruiseSpeed * dt) / cruiseLength) % 1
       cruiseBlend = Math.min(1, cruiseBlend + dt / Math.max(0.4, cruiseBlendDuration))
       const b = smoothstep(0, 1, cruiseBlend)
       const invB = 1 - b
+      // Damp spline advancement during initial re-entry blend so the Bezier endpoint stays anchored near entry
+      const advanceScale = 0.25 + 0.75 * smoothstep(0.0, 0.55, cruiseBlend)
+      cruiseU = (cruiseU + (cruiseSpeed * advanceScale * dt) / cruiseLength) % 1
 
       cruiseCurve.getPointAt(cruiseU, tmpA)
-      cruiseCurve.getTangentAt(cruiseU, cruiseTangent).normalize()
-      cruiseCurve.getTangentAt((cruiseU + 0.025) % 1, cruiseTangentAhead).normalize()
+      sampleCruiseTangent(cruiseU, cruiseTangent)
+      sampleCruiseTangent((cruiseU + 0.025) % 1, cruiseTangentAhead)
       cruiseCurve.getPointAt((cruiseU + 0.045) % 1, tmpB)
 
       // Smooth obstacle-clearing quadratic Bezier re-entry onto the Grand Tour spline
@@ -479,34 +516,45 @@ export function createFlightPilot(
         .addScaledVector(cruiseEntryCtrl, 2 * invB * b)
         .addScaledVector(tmpA, b * b)
 
-      // Smooth weighted multi-landmark gaze blend (zero hard switching between nearby landmarks!) + flyby pacing
+      // Guarantee Black Hole tidal clearance throughout re-entry whenever cruise began outside the tidal sphere
+      if (cruiseBlend < 1 && cruiseEntryClearedBh && bhIndex >= 0) {
+        const bhPos = landmarkVecs[bhIndex]
+        const safeBhR = (landmarks[bhIndex].tidalRadius ?? 16) + 0.8
+        tmpC.subVectors(pos, bhPos)
+        const dBh = tmpC.length()
+        if (dBh < safeBhR) {
+          if (dBh > 1e-4) tmpC.divideScalar(dBh)
+          else tmpC.set(0, 1, 0)
+          pos.copy(bhPos).addScaledVector(tmpC, safeBhR)
+        }
+      }
+
+      // Smooth weighted multi-landmark gaze blend (single source of truth via CRUISE_TOUR_STOPS) + flyby pacing
       let totalFocusWeight = 0
       let maxFocusWeight = 0
       let slowProximity = 0
       cruiseLookTarget.set(0, 0, 0)
       for (let i = 0; i < landmarks.length; i++) {
         const lm = landmarks[i]
+        const stop = landmarkStops[i]
         const lPos = landmarkVecs[i]
         const d = pos.distanceTo(lPos)
-        const focusRange = lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15
-        const slowRange = lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55
-        const closePeak = lm.kind === "blackhole" ? 18.8 : lm.kind === "core" ? 15.5 : lm.orbitRadius * 1.05
-        const gazeMax = lm.kind === "blackhole" ? 0.9 : lm.kind === "core" ? 0.78 : 0.88
+        const closePeak = lm.kind === "blackhole" ? 19.2 : lm.kind === "core" ? 15.8 : lm.orbitRadius * 1.1
 
-        if (d < slowRange) {
-          const sp = 1 - smoothstep(closePeak, slowRange, d)
+        if (d < stop.slowRange) {
+          const sp = 1 - smoothstep(closePeak, stop.slowRange, d)
           if (sp > slowProximity) slowProximity = sp
         }
-        if (d < focusRange) {
+        if (d < stop.focusRange) {
           tmpC.subVectors(lPos, pos)
           if (tmpC.lengthSq() > 1e-4) {
             tmpC.normalize()
             const along = tmpC.dot(cruiseTangent)
-            const dirFactor = smoothstep(-0.48, 0.25, along)
-            const proxFactor = 1 - smoothstep(closePeak, focusRange, d)
-            const w = proxFactor * dirFactor * gazeMax
+            // Keep full gaze lock all the way through dead abeam (along == 0), releasing gently once aft
+            const dirFactor = smoothstep(-0.62, -0.05, along)
+            const proxFactor = 1 - smoothstep(closePeak, stop.focusRange, d)
+            const w = proxFactor * dirFactor * stop.gazeStrength
             if (w > 0.001) {
-              // Weight smoothly squared so the closest foreground subject leads without hard snaps
               const w2 = w * w
               cruiseLookTarget.addScaledVector(tmpC, w2)
               totalFocusWeight += w2
@@ -520,16 +568,15 @@ export function createFlightPilot(
       const targetSpeed = 11.5 - slowProximity * 7.9
       cruiseSpeed += (targetSpeed - cruiseSpeed) * (1 - Math.exp(-dt * 2.8))
 
-      // Blend open-space tangent look-ahead smoothly toward weighted landmark gaze (zero whip-pan)
+      // Blend open-space tangent look-ahead smoothly toward weighted landmark gaze (hero center-third framing)
       cruiseGazeDir.subVectors(tmpB, pos)
       if (cruiseGazeDir.lengthSq() > 1e-4) cruiseGazeDir.normalize()
       else cruiseGazeDir.copy(cruiseTangent)
 
       if (totalFocusWeight > 1e-5 && cruiseLookTarget.lengthSq() > 1e-5) {
         tmpC.copy(cruiseLookTarget).normalize()
-        // Gentle golden-ratio lead bias along travel tangent so each landmark sweeps organically across frame
-        tmpC.addScaledVector(cruiseTangent, 0.06).normalize()
-        cruiseGazeDir.lerp(tmpC, clamp(maxFocusWeight, 0, 0.9)).normalize()
+        tmpC.addScaledVector(cruiseTangent, 0.025).normalize()
+        cruiseGazeDir.lerp(tmpC, clamp(maxFocusWeight, 0, 0.95)).normalize()
       }
 
       // Guard against vertical zenith gimbal lock
@@ -550,10 +597,10 @@ export function createFlightPilot(
       peekQuat.setFromEuler(euler)
       targetQuat.multiply(peekQuat)
 
-      // Smooth exponential damping with angular slew-rate cap keeps every landmark handoff cinematic & whip-free
+      // Smooth exponential damping with calm 1.45 rad/s (~83 deg/s) angular slew cap prevents any whip-pan
       const orientAlpha = 1 - Math.exp(-dt * (cruiseBlend < 1 ? 3.2 : 3.8))
       const angDelta = quat.angleTo(targetQuat)
-      const maxAngStep = dt * 1.85
+      const maxAngStep = dt * 1.45
       const stepFraction = angDelta > 1e-5 ? Math.min(orientAlpha, maxAngStep / angDelta) : orientAlpha
       quat.slerp(targetQuat, stepFraction)
       syncAnglesFromQuat(quat)

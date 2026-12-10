@@ -232,10 +232,10 @@ test("oriented Autopilot Cruise sweeps close to all 10 landmarks, faces each smo
 
   for (const lm of STAR_LANDMARKS) {
     const align = bestAlignment.get(lm.id) ?? -1
-    assert.ok(align > 0.72, `Autopilot failed to orient camera toward ${lm.id} during close flyby (dot=${align.toFixed(2)})`)
+    assert.ok(align > 0.85, `Autopilot failed to frame ${lm.id} centrally during close flyby (dot=${align.toFixed(2)})`)
   }
   assert.ok(minCruiseSpeed < 5.5 && maxCruiseSpeed > 8.5, `Expected variable flyby pacing (min=${minCruiseSpeed.toFixed(1)}, max=${maxCruiseSpeed.toFixed(1)})`)
-  assert.ok(maxAngularJumpDeg < 14, `Expected smooth damped orientation without whip-pan (max jump ${maxAngularJumpDeg.toFixed(2)} deg/tick)`)
+  assert.ok(maxAngularJumpDeg < 10, `Expected smooth damped orientation without whip-pan (max jump ${maxAngularJumpDeg.toFixed(2)} deg/tick)`)
 })
 
 test("manual takeover mid-flyby preserves heading without pop, and resumeCruise() re-enters safely without crossing the Black Hole", () => {
@@ -256,15 +256,20 @@ test("manual takeover mid-flyby preserves heading without pop, and resumeCruise(
   const takeoverPopDeg = (beforeQuat.angleTo(cam.quaternion) * 180) / Math.PI
   assert.ok(takeoverPopDeg < 5, `Manual takeover popped camera by ${takeoverPopDeg.toFixed(2)} deg`)
 
-  // Now resumeCruise() from the far side of the Black Hole -> must curve safely around BH without crossing capture/tidal center!
+  // Now resumeCruise() from behind and below the Black Hole (outside 16u tidal zone) -> must stay strictly outside tidalRadius!
+  const lowerFarCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  lowerFarCam.position.set(bh.pos[0] + 22.0, bh.pos[1] - 8.5, bh.pos[2] + 4.0)
+  lowerFarCam.lookAt(bhPos)
+  pilot.enter(lowerFarCam)
   pilot.setInput({ throttle: 0 })
   pilot.resumeCruise()
   let minBhDist = Infinity
-  for (let i = 0; i < 160; i++) {
-    const snap = pilot.update(cam, 0.025, 16 / 9)
+  for (let i = 0; i < 180; i++) {
+    const snap = pilot.update(lowerFarCam, 0.025, 16 / 9)
     assert.equal(snap.subMode, "cruise")
     assert.equal(snap.blackHoleCaptured, false)
-    minBhDist = Math.min(minBhDist, cam.position.distanceTo(bhPos))
+    assert.equal(snap.blackHolePull, 0)
+    minBhDist = Math.min(minBhDist, lowerFarCam.position.distanceTo(bhPos))
   }
-  assert.ok(minBhDist > (bh.captureRadius ?? 6.8) + 3.0, `resumeCruise() sliced dangerously close to Black Hole (${minBhDist.toFixed(2)}u)`)
+  assert.ok(minBhDist >= (bh.tidalRadius ?? 16.0), `resumeCruise() entered Black Hole tidal zone (${minBhDist.toFixed(2)}u < ${bh.tidalRadius}u)`)
 })
