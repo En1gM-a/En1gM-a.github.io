@@ -118,6 +118,7 @@ export function createFlightPilot(
 ): FlightPilot {
   const cruisePts = cruiseWaypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
   const cruiseCurve = new THREE.CatmullRomCurve3(cruisePts, true, "centripetal")
+  const cruiseLength = Math.max(1, cruiseCurve.getLength())
   const landmarkVecs = landmarks.map((l) => new THREE.Vector3(l.pos[0], l.pos[1], l.pos[2]))
   const bhIndex = landmarks.findIndex((l) => l.kind === "blackhole")
 
@@ -136,6 +137,9 @@ export function createFlightPilot(
   let subMode: PilotSubMode = "cruise"
   let cruiseU = 0
   let cruiseBlend = 0
+  let cruiseBlendDuration = 1.25
+  let cruiseSpeed = 6.5
+  let cruiseBank = 0
   let yaw = 0
   let pitch = 0
   let roll = 0
@@ -170,7 +174,7 @@ export function createFlightPilot(
   const pos = new THREE.Vector3(1.1, 4.4, 17.6)
   const vel = new THREE.Vector3()
   const cruiseEntryPos = new THREE.Vector3()
-  const cruiseEntryQuat = new THREE.Quaternion()
+  const cruiseEntryCtrl = new THREE.Vector3()
 
   // Scratch math objects (pre-allocated once for zero GC churn per frame)
   const fwd = new THREE.Vector3()
@@ -180,6 +184,10 @@ export function createFlightPilot(
   const tmpA = new THREE.Vector3()
   const tmpB = new THREE.Vector3()
   const tmpC = new THREE.Vector3()
+  const cruiseTangent = new THREE.Vector3()
+  const cruiseTangentAhead = new THREE.Vector3()
+  const cruiseGazeDir = new THREE.Vector3()
+  const cruiseLookTarget = new THREE.Vector3()
   const projVec = new THREE.Vector3()
   const euler = new THREE.Euler(0, 0, 0, "YXZ")
   const quat = new THREE.Quaternion()
@@ -239,7 +247,7 @@ export function createFlightPilot(
   const findNearestCruiseU = (p: THREE.Vector3): number => {
     let bestU = 0
     let bestD = Infinity
-    const samples = 48
+    const samples = 120
     for (let i = 0; i < samples; i++) {
       const u = i / samples
       cruiseCurve.getPointAt(u, tmpA)
@@ -250,6 +258,48 @@ export function createFlightPilot(
       }
     }
     return bestU
+  }
+
+  // Builds a safe elevated/deflected quadratic Bezier midpoint so enter() / resumeCruise() never cuts through a planet or Black Hole
+  const prepareCruiseEntry = (entryPos: THREE.Vector3, targetU: number) => {
+    cruiseEntryPos.copy(entryPos)
+    cruiseCurve.getPointAt(targetU, tmpA)
+    const chordDist = entryPos.distanceTo(tmpA)
+    cruiseBlendDuration = 1.15 + clamp(chordDist / 38, 0, 1.35)
+    cruiseEntryCtrl.addVectors(entryPos, tmpA).multiplyScalar(0.5)
+
+    // Deflect control point around any landmark whose safety envelope intersects the straight chord
+    tmpB.subVectors(tmpA, entryPos)
+    const segLenSq = tmpB.lengthSq()
+    if (segLenSq > 1e-4) {
+      for (let i = 0; i < landmarks.length; i++) {
+        const lm = landmarks[i]
+        const lPos = landmarkVecs[i]
+        const safeR =
+          lm.kind === "blackhole"
+            ? (lm.tidalRadius ?? 16) + 2.5
+            : lm.kind === "core"
+              ? 11.5
+              : lm.radius * 2.5
+        tmpC.subVectors(lPos, entryPos)
+        const t = clamp(tmpC.dot(tmpB) / segLenSq, 0, 1)
+        cruiseLookTarget.copy(entryPos).addScaledVector(tmpB, t)
+        const dist = cruiseLookTarget.distanceTo(lPos)
+        if (dist < safeR) {
+          cruiseGazeDir.subVectors(cruiseLookTarget, lPos)
+          if (cruiseGazeDir.lengthSq() < 1e-4) {
+            // Chord passes right through landmark center: deflect perpendicular to chord + gently upward
+            cruiseGazeDir.crossVectors(tmpB, WORLD_UP)
+            if (cruiseGazeDir.lengthSq() < 1e-4) cruiseGazeDir.set(1, 0, 0)
+          }
+          cruiseGazeDir.normalize()
+          // Quadratic Bezier midpoint sits halfway to ctrl -> push ctrl by 2x deficit + margin
+          const push = (safeR - dist) * 2.2 + 4.5
+          cruiseEntryCtrl.addScaledVector(cruiseGazeDir, push)
+          cruiseEntryCtrl.y += lm.kind === "blackhole" ? 4.0 : 2.0
+        }
+      }
+    }
   }
 
   const computeOrbitStandoff = (idx: number, fromPos: THREE.Vector3, outPos: THREE.Vector3): number => {
@@ -294,8 +344,9 @@ export function createFlightPilot(
     subMode = "cruise"
     cruiseU = findNearestCruiseU(pos)
     cruiseBlend = 0
-    cruiseEntryPos.copy(pos)
-    cruiseEntryQuat.copy(quat)
+    cruiseSpeed = 6.5
+    cruiseBank = 0
+    prepareCruiseEntry(pos, cruiseU)
     input.throttle = 0
     input.strafe = 0
     input.roll = 0
@@ -369,8 +420,8 @@ export function createFlightPilot(
     warpTargetIdx = -1
     cruiseU = findNearestCruiseU(pos)
     cruiseBlend = 0
-    cruiseEntryPos.copy(pos)
-    cruiseEntryQuat.copy(quat)
+    cruiseSpeed = clamp(vel.length(), 4.5, 11.5)
+    prepareCruiseEntry(pos, cruiseU)
     subMode = "cruise"
   }
 
@@ -390,7 +441,7 @@ export function createFlightPilot(
     if (subMode === "cruise" && hasManualTakeoverInput()) {
       syncAnglesFromQuat(quat)
       fwd.set(0, 0, -1).applyQuaternion(quat)
-      vel.copy(fwd).multiplyScalar(BASE_CRUISE_SPEED * 2.2)
+      vel.copy(fwd).multiplyScalar(clamp(cruiseSpeed, BASE_CRUISE_SPEED * 2.0, MAX_NORMAL_SPEED))
       subMode = "manual"
     } else if (subMode === "orbit" && (Math.abs(input.throttle) > 0.15 || Math.abs(input.strafe) > 0.15 || input.boost)) {
       syncAnglesFromQuat(quat)
@@ -410,35 +461,111 @@ export function createFlightPilot(
     let blackHoleCaptured = false
 
     if (subMode === "cruise") {
-      // Smooth continuous scenic flight along the grand orbital spline
-      cruiseU = (cruiseU + dt * 0.0145) % 1
-      cruiseBlend = Math.min(1, cruiseBlend + dt * 1.15)
+      // Oriented close-flyby Grand Tour: variable arc-length pacing + subject-locked gaze + curvature banking
+      cruiseU = (cruiseU + (cruiseSpeed * dt) / cruiseLength) % 1
+      cruiseBlend = Math.min(1, cruiseBlend + dt / Math.max(0.4, cruiseBlendDuration))
       const b = smoothstep(0, 1, cruiseBlend)
+      const invB = 1 - b
 
       cruiseCurve.getPointAt(cruiseU, tmpA)
-      cruiseCurve.getPointAt((cruiseU + 0.035) % 1, tmpB)
-      // Blend look slightly toward galactic core so the spiral galaxy stays dramatically framed
-      tmpB.lerp(tmpC.set(0, 0, 0), 0.24)
+      cruiseCurve.getTangentAt(cruiseU, cruiseTangent).normalize()
+      cruiseCurve.getTangentAt((cruiseU + 0.025) % 1, cruiseTangentAhead).normalize()
+      cruiseCurve.getPointAt((cruiseU + 0.045) % 1, tmpB)
 
-      pos.lerpVectors(cruiseEntryPos, tmpA, b)
-      lookMat.lookAt(pos, tmpB, WORLD_UP)
+      // Smooth obstacle-clearing quadratic Bezier re-entry onto the Grand Tour spline
+      pos
+        .set(0, 0, 0)
+        .addScaledVector(cruiseEntryPos, invB * invB)
+        .addScaledVector(cruiseEntryCtrl, 2 * invB * b)
+        .addScaledVector(tmpA, b * b)
+
+      // Smooth weighted multi-landmark gaze blend (zero hard switching between nearby landmarks!) + flyby pacing
+      let totalFocusWeight = 0
+      let maxFocusWeight = 0
+      let slowProximity = 0
+      cruiseLookTarget.set(0, 0, 0)
+      for (let i = 0; i < landmarks.length; i++) {
+        const lm = landmarks[i]
+        const lPos = landmarkVecs[i]
+        const d = pos.distanceTo(lPos)
+        const focusRange = lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15
+        const slowRange = lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55
+        const closePeak = lm.kind === "blackhole" ? 18.8 : lm.kind === "core" ? 15.5 : lm.orbitRadius * 1.05
+        const gazeMax = lm.kind === "blackhole" ? 0.9 : lm.kind === "core" ? 0.78 : 0.88
+
+        if (d < slowRange) {
+          const sp = 1 - smoothstep(closePeak, slowRange, d)
+          if (sp > slowProximity) slowProximity = sp
+        }
+        if (d < focusRange) {
+          tmpC.subVectors(lPos, pos)
+          if (tmpC.lengthSq() > 1e-4) {
+            tmpC.normalize()
+            const along = tmpC.dot(cruiseTangent)
+            const dirFactor = smoothstep(-0.48, 0.25, along)
+            const proxFactor = 1 - smoothstep(closePeak, focusRange, d)
+            const w = proxFactor * dirFactor * gazeMax
+            if (w > 0.001) {
+              // Weight smoothly squared so the closest foreground subject leads without hard snaps
+              const w2 = w * w
+              cruiseLookTarget.addScaledVector(tmpC, w2)
+              totalFocusWeight += w2
+              if (w > maxFocusWeight) maxFocusWeight = w
+            }
+          }
+        }
+      }
+
+      // Variable cinematic pacing: brisk deep-space transit (11.5 u/s) -> slow intimate flyby linger (3.6 u/s)
+      const targetSpeed = 11.5 - slowProximity * 7.9
+      cruiseSpeed += (targetSpeed - cruiseSpeed) * (1 - Math.exp(-dt * 2.8))
+
+      // Blend open-space tangent look-ahead smoothly toward weighted landmark gaze (zero whip-pan)
+      cruiseGazeDir.subVectors(tmpB, pos)
+      if (cruiseGazeDir.lengthSq() > 1e-4) cruiseGazeDir.normalize()
+      else cruiseGazeDir.copy(cruiseTangent)
+
+      if (totalFocusWeight > 1e-5 && cruiseLookTarget.lengthSq() > 1e-5) {
+        tmpC.copy(cruiseLookTarget).normalize()
+        // Gentle golden-ratio lead bias along travel tangent so each landmark sweeps organically across frame
+        tmpC.addScaledVector(cruiseTangent, 0.06).normalize()
+        cruiseGazeDir.lerp(tmpC, clamp(maxFocusWeight, 0, 0.9)).normalize()
+      }
+
+      // Guard against vertical zenith gimbal lock
+      if (Math.abs(cruiseGazeDir.y) > 0.96) {
+        cruiseGazeDir.y = Math.sign(cruiseGazeDir.y) * 0.96
+        cruiseGazeDir.normalize()
+      }
+
+      cruiseLookTarget.copy(pos).addScaledVector(cruiseGazeDir, 20)
+      lookMat.lookAt(pos, cruiseLookTarget, WORLD_UP)
       targetQuat.setFromRotationMatrix(lookMat)
-      // Subtle scenic bank on turns
-      const scenicRoll = Math.sin(cruiseU * Math.PI * 4) * 0.11
-      euler.set(0, 0, scenicRoll, "YXZ")
+
+      // Authentic horizontal spline curvature banking (clamped +-14 deg, calmed slightly during close-up gaze)
+      const turnY = cruiseTangent.z * cruiseTangentAhead.x - cruiseTangent.x * cruiseTangentAhead.z
+      const targetBank = clamp(turnY * 1.25, -0.24, 0.24) * (1 - maxFocusWeight * 0.45)
+      cruiseBank += (targetBank - cruiseBank) * (1 - Math.exp(-dt * 3.5))
+      euler.set(0, 0, cruiseBank, "YXZ")
       peekQuat.setFromEuler(euler)
       targetQuat.multiply(peekQuat)
 
-      quat.copy(cruiseEntryQuat).slerp(targetQuat, b)
+      // Smooth exponential damping with angular slew-rate cap keeps every landmark handoff cinematic & whip-free
+      const orientAlpha = 1 - Math.exp(-dt * (cruiseBlend < 1 ? 3.2 : 3.8))
+      const angDelta = quat.angleTo(targetQuat)
+      const maxAngStep = dt * 1.85
+      const stepFraction = angDelta > 1e-5 ? Math.min(orientAlpha, maxAngStep / angDelta) : orientAlpha
+      quat.slerp(targetQuat, stepFraction)
       syncAnglesFromQuat(quat)
-      // Apply gentle ±4 deg head-look peek in cockpit view without mutating heading
+
+      // Apply gentle +-4 deg head-look peek in cockpit view without mutating heading
       euler.set(smoothLookY * 0.07, -smoothLookX * 0.07, 0, "YXZ")
       peekQuat.setFromEuler(euler)
       camera.quaternion.copy(quat).multiply(peekQuat)
 
-      speedUnits = 4.6
-      targetFov = baseFov + 1.5
-      targetShiftX = -Math.sin(cruiseU * Math.PI * 4) * 5
+      speedUnits = cruiseSpeed
+      targetFov = baseFov + smoothstep(4.5, 11.5, cruiseSpeed) * 3.8
+      targetShiftX = clamp(-cruiseBank * 28, -9, 9)
       targetShiftY = -smoothLookY * 3
       boostEnergy = Math.min(1, boostEnergy + dt * BOOST_RECHARGE_RATE)
     } else if (subMode === "warp" && warpTargetIdx >= 0) {

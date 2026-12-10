@@ -187,3 +187,84 @@ test("survives huge tab-switch dt spikes and NaN steering inputs without NaN cam
   assert.ok(Number.isFinite(cam.quaternion.x) && Number.isFinite(cam.quaternion.w))
   assert.ok(Number.isFinite(snap.speedNorm) && Number.isFinite(snap.boostEnergy) && Number.isFinite(snap.headingDeg))
 })
+
+test("oriented Autopilot Cruise sweeps close to all 10 landmarks, faces each smoothly during flyby, varies speed, and never enters Black Hole tidal zone", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  cam.position.set(14.5, 4.8, 19.8)
+  cam.lookAt(19, 3.5, 16)
+  pilot.enter(cam)
+
+  const minDists = new Map<string, number>()
+  const bestAlignment = new Map<string, number>()
+  let minCruiseSpeed = Infinity
+  let maxCruiseSpeed = 0
+  let maxAngularJumpDeg = 0
+
+  // Simulate ~130 seconds of full Grand Tour cruise (dt = 0.05s -> 2600 ticks, >3 full laps)
+  const fwd = new THREE.Vector3()
+  const toLm = new THREE.Vector3()
+  const prevQuat = new THREE.Quaternion()
+  for (let step = 0; step < 2600; step++) {
+    prevQuat.copy(cam.quaternion)
+    const snap = pilot.update(cam, 0.05, 16 / 9)
+    assert.equal(snap.subMode, "cruise")
+    assert.equal(snap.blackHoleCaptured, false, "Autopilot must never fall into the Black Hole")
+    assert.equal(snap.blackHolePull, 0, "Autopilot must stay safely outside Black Hole tidal zone")
+    if (step > 45) {
+      minCruiseSpeed = Math.min(minCruiseSpeed, snap.speedUnits)
+      maxCruiseSpeed = Math.max(maxCruiseSpeed, snap.speedUnits)
+      const stepDeg = (prevQuat.angleTo(cam.quaternion) * 180) / Math.PI
+      maxAngularJumpDeg = Math.max(maxAngularJumpDeg, stepDeg)
+    }
+    fwd.set(0, 0, -1).applyQuaternion(cam.quaternion).normalize()
+    for (const lm of STAR_LANDMARKS) {
+      const center = new THREE.Vector3(...lm.pos)
+      const d = cam.position.distanceTo(center)
+      minDists.set(lm.id, Math.min(minDists.get(lm.id) ?? Infinity, d))
+      const closeBand = lm.kind === "blackhole" ? 23 : lm.kind === "core" ? 20 : lm.orbitRadius * 1.45
+      if (d <= closeBand) {
+        toLm.subVectors(center, cam.position).normalize()
+        bestAlignment.set(lm.id, Math.max(bestAlignment.get(lm.id) ?? -1, fwd.dot(toLm)))
+      }
+    }
+  }
+
+  for (const lm of STAR_LANDMARKS) {
+    const align = bestAlignment.get(lm.id) ?? -1
+    assert.ok(align > 0.72, `Autopilot failed to orient camera toward ${lm.id} during close flyby (dot=${align.toFixed(2)})`)
+  }
+  assert.ok(minCruiseSpeed < 5.5 && maxCruiseSpeed > 8.5, `Expected variable flyby pacing (min=${minCruiseSpeed.toFixed(1)}, max=${maxCruiseSpeed.toFixed(1)})`)
+  assert.ok(maxAngularJumpDeg < 14, `Expected smooth damped orientation without whip-pan (max jump ${maxAngularJumpDeg.toFixed(2)} deg/tick)`)
+})
+
+test("manual takeover mid-flyby preserves heading without pop, and resumeCruise() re-enters safely without crossing the Black Hole", () => {
+  const pilot = createFlightPilot(STAR_LANDMARKS, CRUISE_WAYPOINTS, { mobile: false })
+  const bh = getLandmarkById("blackhole")!
+  const bhPos = new THREE.Vector3(...bh.pos)
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 360)
+  // Start on the far side of the Black Hole so naive straight-line resumeCruise would slice straight through it!
+  cam.position.set(bh.pos[0] + 17.5, bh.pos[1] + 2.0, bh.pos[2] + 6.0)
+  cam.lookAt(bhPos)
+  pilot.enter(cam)
+
+  // Take over manually for 10 ticks, verify zero orientation pop on takeover tick
+  pilot.setInput({ throttle: 1 })
+  const beforeQuat = cam.quaternion.clone()
+  const takeSnap = pilot.update(cam, 0.016, 16 / 9)
+  assert.equal(takeSnap.subMode, "manual")
+  const takeoverPopDeg = (beforeQuat.angleTo(cam.quaternion) * 180) / Math.PI
+  assert.ok(takeoverPopDeg < 5, `Manual takeover popped camera by ${takeoverPopDeg.toFixed(2)} deg`)
+
+  // Now resumeCruise() from the far side of the Black Hole -> must curve safely around BH without crossing capture/tidal center!
+  pilot.setInput({ throttle: 0 })
+  pilot.resumeCruise()
+  let minBhDist = Infinity
+  for (let i = 0; i < 160; i++) {
+    const snap = pilot.update(cam, 0.025, 16 / 9)
+    assert.equal(snap.subMode, "cruise")
+    assert.equal(snap.blackHoleCaptured, false)
+    minBhDist = Math.min(minBhDist, cam.position.distanceTo(bhPos))
+  }
+  assert.ok(minBhDist > (bh.captureRadius ?? 6.8) + 3.0, `resumeCruise() sliced dangerously close to Black Hole (${minBhDist.toFixed(2)}u)`)
+})
