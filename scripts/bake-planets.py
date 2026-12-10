@@ -4,11 +4,11 @@ Headless Blender 5.3 pipeline for photorealistic portfolio planets.
 Generates:
   1. public/textures/planets/<slug>/{albedo,normal[,clouds]}[-m].webp
      - albedo.webp:  2048x1024 sRGB
-       * living (sugbo, medica) & molten (ignis): RGBA with full-res crisp Surface Mask in Alpha (0.02..1.0)
+       * living (sugbo, medica) & molten (ignis): RGBA with full-res crisp Surface Mask in Alpha (0.50..1.0)
        * gas giants (volta, calendra, echo): RGB (storm elevation/AO lives in normal.webp Alpha)
-     - normal.webp:  1024x512 RGBA OpenGL +Y tangent normal (RGB) + Cavity AO (Alpha, 0.02..1.0)
-     - clouds.webp:  1024x512 RGB cumulus (R), cirrus (G), thickness (B) [sugbo & medica]
-     - *-m.webp:     Mobile tier (1024x512 albedo, 512x256 normal & clouds)
+     - normal.webp:  2048x1024 RGBA OpenGL +Y tangent normal (RGB) + Cavity AO (Alpha, 0.50..1.0)
+     - clouds.webp:  2048x1024 RGB cumulus (R), cirrus (G), thickness (B) [sugbo & medica]
+     - *-m.webp:     Mobile tier (1024x512 albedo & clouds, 512x256 normal)
   2. public/models/planet-kit.glb (< 150 KB)
      - Moon_Rocky, Moon_Icy (uniform spherified cubespheres, zero decimate artifacts),
        RingShard_A, RingShard_B, RingShard_C (faceted icy ring boulders), all with COLOR_0 cavity AO.
@@ -45,7 +45,7 @@ PLANETS = [
         "has_clouds": True,
         "has_ring": False,
         "has_albedo_mask": True,
-        "normal_strength": 1.55,
+        "normal_strength": 3.10,
     },
     {
         "index": 1,
@@ -60,7 +60,7 @@ PLANETS = [
         "has_clouds": False,
         "has_ring": False,
         "has_albedo_mask": False,
-        "normal_strength": 0.62,
+        "normal_strength": 1.55,
     },
     {
         "index": 2,
@@ -76,7 +76,7 @@ PLANETS = [
         "has_clouds": False,
         "has_ring": True,
         "has_albedo_mask": False,
-        "normal_strength": 0.52,
+        "normal_strength": 1.25,
     },
     {
         "index": 3,
@@ -92,7 +92,7 @@ PLANETS = [
         "has_clouds": False,
         "has_ring": True,
         "has_albedo_mask": False,
-        "normal_strength": 0.56,
+        "normal_strength": 1.40,
     },
     {
         "index": 4,
@@ -107,7 +107,7 @@ PLANETS = [
         "has_clouds": False,
         "has_ring": False,
         "has_albedo_mask": True,
-        "normal_strength": 1.80,
+        "normal_strength": 1.45,
     },
     {
         "index": 5,
@@ -122,7 +122,7 @@ PLANETS = [
         "has_clouds": True,
         "has_ring": False,
         "has_albedo_mask": True,
-        "normal_strength": 1.65,
+        "normal_strength": 2.25,
     },
 ]
 
@@ -535,8 +535,10 @@ def build_volta_graph(nt, p, py, cfg):
         math_node(nt, "MULTIPLY", qy, 9.5),
         math_node(nt, "ADD", math_node(nt, "MULTIPLY", qz, 1.9), math_node(nt, "MULTIPLY", w_macro, -0.55)),
     )
-    w2, _ = noise_3d(nt, vmath(nt, "ADD", shear_coord, seed_v), scale=2.6, detail=10.0, roughness=0.62, distortion=1.25)
-    fine_eddy, _ = noise_3d(nt, vmath(nt, "ADD", shear_coord, (3.7, 1.2, 8.4)), scale=6.2, detail=11.0, roughness=0.64, distortion=0.85)
+    w2, _ = noise_3d(nt, vmath(nt, "ADD", shear_coord, seed_v), scale=2.6, detail=11.0, roughness=0.64, distortion=1.35)
+    fine_eddy_base, _ = noise_3d(nt, vmath(nt, "ADD", shear_coord, (3.7, 1.2, 8.4)), scale=6.6, detail=12.0, roughness=0.66, distortion=0.95)
+    juno_curl, _ = noise_3d(nt, vmath(nt, "ADD", shear_coord, (11.4, 4.8, 2.3)), scale=12.0, detail=12.0, roughness=0.68, distortion=0.72, noise_type="RIDGED_MULTIFRACTAL")
+    fine_eddy = math_node(nt, "ADD", math_node(nt, "MULTIPLY", fine_eddy_base, 0.72), math_node(nt, "MULTIPLY", juno_curl, 0.28), clamp=True)
 
     # Deflect jet streams organically around the Great Golden Megastorm oval
     storm_deflect = math_node(nt, "MULTIPLY", map_range(nt, d_main, 0.5, 2.0, 1.0, 0.0, "SMOOTHSTEP"), 0.045)
@@ -611,9 +613,9 @@ def build_calendra_graph(nt, p, py, cfg):
     laminar1 = combine_xyz(nt, math_node(nt, "MULTIPLY", qx, 1.25), math_node(nt, "MULTIPLY", qy, 18.0), math_node(nt, "MULTIPLY", qz, 1.25))
     laminar2 = combine_xyz(nt, math_node(nt, "MULTIPLY", qx, 2.4), math_node(nt, "MULTIPLY", qy, 34.0), math_node(nt, "MULTIPLY", qz, 2.4))
     w1, _ = noise_3d(nt, vmath(nt, "ADD", q, seed_v), scale=2.4, detail=7.0, roughness=0.55)
-    streaks, _ = noise_3d(nt, vmath(nt, "ADD", laminar1, seed_v), scale=2.6, detail=11.0, roughness=0.62, distortion=0.62)
-    micro_jets, _ = noise_3d(nt, vmath(nt, "ADD", laminar2, (4.1, 8.3, 1.7)), scale=3.2, detail=10.0, roughness=0.60, distortion=0.35)
-    cirrus, _ = noise_3d(nt, vmath(nt, "ADD", laminar1, (9.2, 2.7, 4.1)), scale=4.8, detail=10.0, roughness=0.58, noise_type="RIDGED_MULTIFRACTAL")
+    streaks, _ = noise_3d(nt, vmath(nt, "ADD", laminar1, seed_v), scale=2.8, detail=12.0, roughness=0.64, distortion=0.68)
+    micro_jets, _ = noise_3d(nt, vmath(nt, "ADD", laminar2, (4.1, 8.3, 1.7)), scale=3.8, detail=12.0, roughness=0.64, distortion=0.45)
+    cirrus, _ = noise_3d(nt, vmath(nt, "ADD", laminar1, (9.2, 2.7, 4.1)), scale=5.4, detail=12.0, roughness=0.62, noise_type="RIDGED_MULTIFRACTAL")
 
     lat = math_node(nt, "ADD", qy, math_node(nt, "ADD", math_node(nt, "MULTIPLY", math_node(nt, "SUBTRACT", w1, 0.5), 0.065), math_node(nt, "MULTIPLY", math_node(nt, "SUBTRACT", streaks, 0.5), 0.032)))
     # Multi-harmonic Cassini-like fine laminar belts (broad zones + crisp thin hair-bands)
@@ -698,8 +700,8 @@ def build_echo_graph(nt, p, py, phi, cfg):
         math_node(nt, "MULTIPLY", math_node(nt, "ADD", qy, chev_wave), 14.5),
         math_node(nt, "MULTIPLY", qz, 1.85),
     )
-    billows, _ = noise_3d(nt, vmath(nt, "ADD", billow_coord, seed_v), scale=2.8, detail=11.0, roughness=0.62, distortion=0.90)
-    filaments, _ = noise_3d(nt, vmath(nt, "ADD", billow_coord, (5.3, 8.1, 2.4)), scale=5.4, detail=10.0, roughness=0.60, noise_type="RIDGED_MULTIFRACTAL")
+    billows, _ = noise_3d(nt, vmath(nt, "ADD", billow_coord, seed_v), scale=3.0, detail=12.0, roughness=0.65, distortion=0.98)
+    filaments, _ = noise_3d(nt, vmath(nt, "ADD", billow_coord, (5.3, 8.1, 2.4)), scale=6.0, detail=12.0, roughness=0.64, noise_type="RIDGED_MULTIFRACTAL")
 
     lat = math_node(
         nt,
@@ -779,10 +781,14 @@ def build_ignis_graph(nt, p, py, cfg):
 
     crat_d = voronoi_3d(nt, s, scale=9.5, feature="F1")
     crat_bowl = map_range(nt, crat_d, 0.0, 0.34, 0.0, 1.0, "SMOOTHSTEP")
-    crat_rim = map_range(nt, math_node(nt, "ABSOLUTE", math_node(nt, "SUBTRACT", crat_d, 0.36)), 0.0, 0.09, 0.24, 0.0, "SMOOTHSTEP")
+    crat_rim = map_range(nt, math_node(nt, "ABSOLUTE", math_node(nt, "SUBTRACT", crat_d, 0.36)), 0.0, 0.085, 0.30, 0.0, "SMOOTHSTEP")
+    # Secondary sharper medium-scale pockmarks across basalt shields
+    crat2_d = voronoi_3d(nt, vmath(nt, "ADD", s, (6.4, 2.9, 9.1)), scale=19.0, feature="F1")
+    crat2_bowl = map_range(nt, crat2_d, 0.0, 0.30, -0.09, 0.0, "SMOOTHSTEP")
+    crat2_rim = map_range(nt, math_node(nt, "ABSOLUTE", math_node(nt, "SUBTRACT", crat2_d, 0.32)), 0.0, 0.08, 0.14, 0.0, "SMOOTHSTEP")
 
-    rock_macro, _ = noise_3d(nt, w_vec, scale=4.2, detail=10.0, roughness=0.64, lacunarity=2.15, noise_type="RIDGED_MULTIFRACTAL")
-    rock_micro, _ = noise_3d(nt, s, scale=20.0, detail=8.0, roughness=0.66)
+    rock_macro, _ = noise_3d(nt, w_vec, scale=4.4, detail=12.0, roughness=0.66, lacunarity=2.16, noise_type="RIDGED_MULTIFRACTAL")
+    rock_micro, _ = noise_3d(nt, s, scale=22.0, detail=10.0, roughness=0.68)
 
     magma_rifts = math_node(nt, "ADD", math_node(nt, "MULTIPLY", rift1, act_mask), math_node(nt, "MULTIPLY", rift2, math_node(nt, "MULTIPLY", act_mask, 0.56)), clamp=True)
     magma = math_node(nt, "MAXIMUM", magma_rifts, math_node(nt, "MAXIMUM", cal1_lake, cal2_lake))
@@ -793,15 +799,18 @@ def build_ignis_graph(nt, p, py, cfg):
     col_a = hex_to_linear(cfg["a"])
     col_b = hex_to_linear(cfg["b"])
     col_c = hex_to_linear(cfg["c"])
-    obsidian = make_color(0.068, 0.036, 0.028)
-    ash_grey = make_color(0.20, 0.115, 0.088)
-    iron_rust = make_color(0.38, 0.145, 0.068)
-    sulfur_dust = make_color(0.46, 0.26, 0.12)
+    # Lifted weathered charcoal-basalt & oxidized highland ash so impact craters read crisply in linear ACES space
+    obsidian = make_color(0.11, 0.068, 0.056)
+    ash_grey = make_color(0.26, 0.17, 0.135)
+    iron_rust = make_color(0.44, 0.18, 0.085)
+    sulfur_dust = make_color(0.52, 0.30, 0.14)
     white_hot = make_color(1.0, 0.95, 0.78)
 
     crust_col = mix_color(nt, rock_macro, obsidian, col_a)
-    crust_col = mix_color(nt, map_range(nt, rock_micro, 0.34, 0.78, 0.0, 0.70), crust_col, ash_grey)
-    crust_col = mix_color(nt, math_node(nt, "MULTIPLY", map_range(nt, rock_macro, 0.50, 0.86, 0.0, 0.65), map_range(nt, activity, 0.35, 0.80, 0.0, 1.0)), crust_col, iron_rust)
+    crust_col = mix_color(nt, map_range(nt, rock_micro, 0.30, 0.76, 0.0, 0.74), crust_col, ash_grey)
+    # Highlight raised crater rims with slightly lighter weathered volcanic dust so craters read clearly from orbit
+    crust_col = mix_color(nt, math_node(nt, "MULTIPLY", math_node(nt, "ADD", crat_rim, crat2_rim), 1.6, clamp=True), crust_col, make_color(0.34, 0.23, 0.18))
+    crust_col = mix_color(nt, math_node(nt, "MULTIPLY", map_range(nt, rock_macro, 0.48, 0.85, 0.0, 0.65), map_range(nt, activity, 0.35, 0.80, 0.0, 1.0)), crust_col, iron_rust)
     crust_col = mix_color(nt, math_node(nt, "MULTIPLY", map_range(nt, rock_macro, 0.68, 0.94, 0.0, 0.45), map_range(nt, activity, 0.45, 0.85, 0.0, 1.0)), crust_col, sulfur_dust)
 
     lava_col = mix_color(nt, map_range(nt, magma_core, 0.0, 0.48, 0.0, 1.0), make_color(0.45, 0.05, 0.01), col_b)
@@ -810,11 +819,12 @@ def build_ignis_graph(nt, p, py, cfg):
 
     albedo = mix_color(nt, map_range(nt, magma, 0.16, 0.54, 0.0, 1.0), crust_col, lava_col)
 
+    crat_total = math_node(nt, "ADD", math_node(nt, "ADD", math_node(nt, "MULTIPLY", crat_bowl, 0.16), crat_rim), math_node(nt, "ADD", crat2_bowl, crat2_rim))
     plate_h = math_node(
         nt,
         "ADD",
-        math_node(nt, "ADD", math_node(nt, "MULTIPLY", rock_macro, 0.52), math_node(nt, "MULTIPLY", rock_micro, 0.16)),
-        math_node(nt, "ADD", math_node(nt, "MULTIPLY", crat_bowl, 0.16), math_node(nt, "ADD", crat_rim, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cal1_rim, 0.32), math_node(nt, "MULTIPLY", cal2_rim, 0.25)))),
+        math_node(nt, "ADD", math_node(nt, "MULTIPLY", rock_macro, 0.50), math_node(nt, "MULTIPLY", rock_micro, 0.06)),
+        math_node(nt, "ADD", crat_total, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cal1_rim, 0.32), math_node(nt, "MULTIPLY", cal2_rim, 0.25))),
     )
     rift_carve = map_range(nt, magma, 0.08, 0.45, 1.0, 0.12, "SMOOTHSTEP")
     height = math_node(nt, "MULTIPLY", plate_h, rift_carve, clamp=True)
@@ -831,25 +841,29 @@ def build_clouds_graph(nt, p, py, cfg):
         q, d2, _du2, _dv2, f2 = elliptical_storm_vortex(nt, q1, (-0.70, -0.22, -0.68), rx=0.24, ry=0.22, twist_rad=-3.8)
         qx, qy, qz = separate_xyz(nt, q)
         sw = combine_xyz(nt, qx, math_node(nt, "MULTIPLY", qy, 1.9), qz)
-        w1, _ = noise_3d(nt, vmath(nt, "ADD", q, seed_v), scale=2.6, detail=7.0, roughness=0.58)
-        c_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, vmath(nt, "SCALE", combine_xyz(nt, w1, math_node(nt, "MULTIPLY", w1, -0.5), w1), scale=0.72)), scale=3.1, detail=10.0, roughness=0.60, distortion=0.55)
-        cirrus_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, (7.3, 2.1, 4.9)), scale=5.5, detail=9.0, roughness=0.58, noise_type="RIDGED_MULTIFRACTAL")
+        w1, _ = noise_3d(nt, vmath(nt, "ADD", q, seed_v), scale=2.6, detail=8.0, roughness=0.58)
+        c_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, vmath(nt, "SCALE", combine_xyz(nt, w1, math_node(nt, "MULTIPLY", w1, -0.5), w1), scale=0.72)), scale=3.3, detail=12.0, roughness=0.64, distortion=0.58)
+        puff, _ = noise_3d(nt, vmath(nt, "ADD", sw, (2.4, 6.1, 8.3)), scale=9.5, detail=10.0, roughness=0.62)
+        cirrus_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, (7.3, 2.1, 4.9)), scale=6.2, detail=10.0, roughness=0.60, distortion=0.42)
         # Organic noise-modulated spiral arms around typhoon systems (never a solid uniform disk!)
-        arm_boost = math_node(nt, "MULTIPLY", math_node(nt, "MAXIMUM", f1, f2), math_node(nt, "MULTIPLY", map_range(nt, cirrus_raw, 0.42, 0.80, 0.0, 1.0), 0.34))
+        arm_boost = math_node(nt, "MULTIPLY", math_node(nt, "MAXIMUM", f1, f2), math_node(nt, "MULTIPLY", map_range(nt, cirrus_raw, 0.44, 0.78, 0.0, 1.0), 0.30))
         # Subtle pinhole clearings at eye centers
         eye_clear = math_node(nt, "MINIMUM", map_range(nt, d1, 0.08, 0.24, 0.15, 1.0), map_range(nt, d2, 0.08, 0.24, 0.20, 1.0))
-        cumulus = math_node(nt, "MULTIPLY", map_range(nt, math_node(nt, "ADD", c_raw, arm_boost), 0.49, 0.78, 0.0, 1.0, "SMOOTHSTEP"), eye_clear)
-        cirrus = map_range(nt, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cirrus_raw, 0.72), math_node(nt, "MULTIPLY", c_raw, 0.32)), 0.56, 0.85, 0.0, 0.85, "SMOOTHSTEP")
+        c_sculpt = math_node(nt, "ADD", math_node(nt, "MULTIPLY", c_raw, 0.80), math_node(nt, "MULTIPLY", puff, 0.24))
+        cumulus = math_node(nt, "MULTIPLY", map_range(nt, math_node(nt, "ADD", c_sculpt, arm_boost), 0.52, 0.78, 0.0, 1.0, "SMOOTHSTEP"), eye_clear)
+        cirrus = map_range(nt, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cirrus_raw, 0.70), math_node(nt, "MULTIPLY", c_raw, 0.32)), 0.56, 0.84, 0.0, 0.86, "SMOOTHSTEP")
     else:
         # Medica: serene sweeping mid-latitude frontal belts & delicate stretched cirrus (soft organic bend, no tight spiral!)
         q, _d1, _du1, _dv1, _ = elliptical_storm_vortex(nt, p, (-0.42, 0.38, 0.82), rx=0.40, ry=0.28, twist_rad=2.1)
         qx, qy, qz = separate_xyz(nt, q)
         sw = combine_xyz(nt, qx, math_node(nt, "MULTIPLY", qy, 2.45), qz)
-        w1, _ = noise_3d(nt, vmath(nt, "ADD", q, seed_v), scale=2.2, detail=6.0, roughness=0.55)
-        c_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, vmath(nt, "SCALE", combine_xyz(nt, w1, math_node(nt, "MULTIPLY", w1, 0.4), w1), scale=0.68)), scale=2.4, detail=10.0, roughness=0.56, distortion=0.62)
-        cirrus_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, (3.4, 8.2, 1.7)), scale=5.0, detail=9.0, roughness=0.56, noise_type="RIDGED_MULTIFRACTAL")
-        cumulus = map_range(nt, c_raw, 0.50, 0.79, 0.0, 1.0, "SMOOTHSTEP")
-        cirrus = map_range(nt, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cirrus_raw, 0.74), math_node(nt, "MULTIPLY", c_raw, 0.30)), 0.56, 0.86, 0.0, 0.80, "SMOOTHSTEP")
+        w1, _ = noise_3d(nt, vmath(nt, "ADD", q, seed_v), scale=2.2, detail=7.0, roughness=0.56)
+        c_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, vmath(nt, "SCALE", combine_xyz(nt, w1, math_node(nt, "MULTIPLY", w1, 0.4), w1), scale=0.68)), scale=2.6, detail=12.0, roughness=0.62, distortion=0.64)
+        puff, _ = noise_3d(nt, vmath(nt, "ADD", sw, (5.1, 1.8, 9.2)), scale=8.5, detail=10.0, roughness=0.60)
+        cirrus_raw, _ = noise_3d(nt, vmath(nt, "ADD", sw, (3.4, 8.2, 1.7)), scale=5.6, detail=10.0, roughness=0.58, distortion=0.38)
+        c_sculpt = math_node(nt, "ADD", math_node(nt, "MULTIPLY", c_raw, 0.80), math_node(nt, "MULTIPLY", puff, 0.24))
+        cumulus = map_range(nt, c_sculpt, 0.52, 0.78, 0.0, 1.0, "SMOOTHSTEP")
+        cirrus = map_range(nt, math_node(nt, "ADD", math_node(nt, "MULTIPLY", cirrus_raw, 0.70), math_node(nt, "MULTIPLY", c_raw, 0.32)), 0.56, 0.84, 0.0, 0.82, "SMOOTHSTEP")
 
     lat_fade = math_node(nt, "ADD", 0.55, math_node(nt, "MULTIPLY", map_range(nt, math_node(nt, "ABSOLUTE", py), 0.36, 0.94, 1.0, 0.0, "SMOOTHSTEP"), 0.45))
     cumulus = math_node(nt, "MULTIPLY", cumulus, lat_fade, clamp=True)
@@ -1005,6 +1019,7 @@ def save_webp(arr: np.ndarray, filepath: str, quality: int, has_alpha: bool):
 def bake_all_planets(out_root: str):
     plane = make_bake_plane()
     stats = {}
+    tilt_stats = {}
 
     for cfg in PLANETS:
         slug = cfg["slug"]
@@ -1047,6 +1062,22 @@ def bake_all_planets(out_root: str):
         slope = np.sqrt((normal_2k_rgb[..., 0] * 2.0 - 1.0) ** 2 + (normal_2k_rgb[..., 1] * 2.0 - 1.0) ** 2)
         ao_2k = np.clip(ao_2k * (1.0 - slope * 0.22), 0.18, 1.0)
 
+        # Measure angular normal relief directly for QA verification
+        tilts = np.degrees(np.arcsin(np.clip(slope, 0.0, 1.0)))
+        if kind.startswith("living"):
+            land_tilts = tilts[mask_2k < 0.2]
+            tilt_stats[slug] = {
+                "all_p90": round(float(np.percentile(tilts, 90)), 1),
+                "land_p90": round(float(np.percentile(land_tilts, 90)) if len(land_tilts) else 0.0, 1),
+                "p99": round(float(np.percentile(tilts, 99)), 1),
+            }
+        else:
+            tilt_stats[slug] = {
+                "median": round(float(np.median(tilts)), 1),
+                "p90": round(float(np.percentile(tilts, 90)), 1),
+                "p99": round(float(np.percentile(tilts, 99)), 1),
+            }
+
         albedo_srgb = linear_to_srgb_np(albedo_lin[..., :3])
 
         p_stats = {}
@@ -1063,31 +1094,32 @@ def bake_all_planets(out_root: str):
             p_stats["albedo.webp"] = save_webp(albedo_srgb, os.path.join(planet_dir, "albedo.webp"), quality=84, has_alpha=False)
             p_stats["albedo-m.webp"] = save_webp(albedo_rgb_1k, os.path.join(planet_dir, "albedo-m.webp"), quality=80, has_alpha=False)
 
+        # Full 2048x1024 desktop normal map (crisp mountain ridges, craters & storm terraces) + 512x256 mobile tier
         normal_rgba_2k = np.empty((1024, 2048, 4), dtype=np.float32)
         normal_rgba_2k[..., :3] = normal_2k_rgb
         normal_rgba_2k[..., 3] = ao_2k
         normal_rgba_1k = renormalize_normals(downsample_box2x(normal_rgba_2k))
         normal_rgba_512 = renormalize_normals(downsample_box2x(normal_rgba_1k))
-        normal_rgba_1k[..., 3] = quantize_alpha_mask(normal_rgba_1k[..., 3], levels=19)
-        normal_rgba_512[..., 3] = quantize_alpha_mask(normal_rgba_512[..., 3], levels=19)
+        normal_rgba_2k[..., 3] = quantize_alpha_mask(normal_rgba_2k[..., 3], levels=15)
+        normal_rgba_512[..., 3] = quantize_alpha_mask(normal_rgba_512[..., 3], levels=15)
 
-        p_stats["normal.webp"] = save_webp(normal_rgba_1k, os.path.join(planet_dir, "normal.webp"), quality=90, has_alpha=True)
-        p_stats["normal-m.webp"] = save_webp(normal_rgba_512, os.path.join(planet_dir, "normal-m.webp"), quality=86, has_alpha=True)
+        p_stats["normal.webp"] = save_webp(normal_rgba_2k, os.path.join(planet_dir, "normal.webp"), quality=79, has_alpha=True)
+        p_stats["normal-m.webp"] = save_webp(normal_rgba_512, os.path.join(planet_dir, "normal-m.webp"), quality=82, has_alpha=True)
 
         if cfg["has_clouds"]:
             clouds_sock = build_clouds_graph(nt, p, py, cfg)
-            # Clouds are soft atmospheric layers: RGB-only at 1024x512 desktop / 512x256 mobile (~60 KB!)
-            clouds_f32 = bake_emit_to_numpy(plane, mat, clouds_sock, 1024, 512, samples=8)
-            clouds_rgb_1k = np.clip(clouds_f32[..., :3], 0.0, 1.0)
-            clouds_rgb_512 = downsample_box2x(clouds_rgb_1k)
-            p_stats["clouds.webp"] = save_webp(clouds_rgb_1k, os.path.join(planet_dir, "clouds.webp"), quality=84, has_alpha=False)
-            p_stats["clouds-m.webp"] = save_webp(clouds_rgb_512, os.path.join(planet_dir, "clouds-m.webp"), quality=80, has_alpha=False)
+            # Full 2048x1024 satellite-sharp RGB clouds desktop / 1024x512 mobile
+            clouds_f32 = bake_emit_to_numpy(plane, mat, clouds_sock, 2048, 1024, samples=8)
+            clouds_rgb_2k = np.clip(clouds_f32[..., :3], 0.0, 1.0)
+            clouds_rgb_1k = downsample_box2x(clouds_rgb_2k)
+            p_stats["clouds.webp"] = save_webp(clouds_rgb_2k, os.path.join(planet_dir, "clouds.webp"), quality=82, has_alpha=False)
+            p_stats["clouds-m.webp"] = save_webp(clouds_rgb_1k, os.path.join(planet_dir, "clouds-m.webp"), quality=78, has_alpha=False)
 
         stats[slug] = p_stats
         bpy.data.materials.remove(mat)
 
     bpy.data.objects.remove(plane, do_unlink=True)
-    return stats
+    return stats, tilt_stats
 
 
 # ---------------------------------------------------------------------------
@@ -1626,7 +1658,7 @@ def main():
     clear_scene()
     device = setup_cycles_gpu(bpy.context.scene)
 
-    tex_stats = bake_all_planets(out_root)
+    tex_stats, tilt_stats = bake_all_planets(out_root)
     glb_path, glb_size, kit_qa, kit_objs = build_and_export_kit(out_root)
 
     previews = []
@@ -1643,6 +1675,7 @@ def main():
         "mobile_texture_kb": round(mobile_bytes / 1024, 1),
         "glb_path": glb_path,
         "glb_kb": round(glb_size / 1024, 1),
+        "normal_tilts_deg": tilt_stats,
         "textures": {slug: {k: round(v / 1024, 1) for k, v in d.items()} for slug, d in tex_stats.items()},
         "kit_qa": kit_qa,
         "previews": previews,
