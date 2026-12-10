@@ -1,6 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import * as THREE from "three"
 import {
+  CRUISE_TOUR_STOPS,
   CRUISE_WAYPOINTS,
   PILOT_RELAY_POS,
   SECTOR_PERIMETER_RADIUS,
@@ -49,4 +51,43 @@ test("star system defines 10 well-separated landmarks with valid orbits and uniq
   assert.ok(bh.tidalRadius > bh.captureRadius, "Tidal pull zone must start outside capture radius")
 
   assert.ok(CRUISE_WAYPOINTS.length >= 6)
+})
+
+test("CRUISE_WAYPOINTS forms an oriented close-flyby Grand Tour passing near all 10 landmarks with strict Black Hole & surface clearance", () => {
+  const curve = new THREE.CatmullRomCurve3(
+    CRUISE_WAYPOINTS.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+    true,
+    "centripetal",
+  )
+  const samples = 400
+  const pts = Array.from({ length: samples }, (_, i) => curve.getPointAt(i / samples))
+
+  for (const pt of pts) {
+    assert.ok(pt.length() < SECTOR_PERIMETER_RADIUS - 10, `cruise point too close to sector perimeter (${pt.length().toFixed(2)}u)`)
+  }
+
+  for (const lm of STAR_LANDMARKS) {
+    const center = new THREE.Vector3(...lm.pos)
+    let minD = Infinity
+    for (const pt of pts) minD = Math.min(minD, pt.distanceTo(center))
+
+    // Must actually swoop close enough to admire every single element up close
+    const maxFlybyDist = lm.kind === "blackhole" ? 21.5 : lm.kind === "core" ? 18.5 : lm.orbitRadius * 1.25
+    assert.ok(minD <= maxFlybyDist, `${lm.id} flyby too far (${minD.toFixed(2)}u > ${maxFlybyDist.toFixed(2)}u)`)
+
+    // Must safely clear every surface, planetary ring, and the Black Hole tidal capture zone
+    const minSafeDist =
+      lm.kind === "blackhole"
+        ? (lm.tidalRadius ?? 16) + 0.8
+        : lm.kind === "core"
+          ? 12.0
+          : lm.radius * 2.15
+    assert.ok(minD >= minSafeDist, `${lm.id} flyby dangerously close (${minD.toFixed(2)}u < ${minSafeDist.toFixed(2)}u)`)
+  }
+
+  assert.equal(CRUISE_TOUR_STOPS.length, 10)
+  const stopIds = new Set(CRUISE_TOUR_STOPS.map((s) => s.landmarkId))
+  for (const lm of STAR_LANDMARKS) {
+    assert.ok(stopIds.has(lm.id), `missing CRUISE_TOUR_STOPS entry for ${lm.id}`)
+  }
 })

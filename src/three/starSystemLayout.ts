@@ -168,17 +168,41 @@ export const STAR_LANDMARKS: readonly StarLandmark[] = [
   },
 ] as const
 
-/** Closed scenic Autopilot Cruise loop sweeping past the spiral rim, EVA deck, planets, and outer vistas */
+export type CruiseFocusStop = {
+  landmarkId: string
+  focusRange: number
+  slowRange: number
+  gazeStrength: number
+}
+
+/**
+ * Curated 10-landmark close-flyby Grand Tour closed spline:
+ * Galactic Core -> EVA Station -> Black Hole grazing arc -> Sugbo -> Volta ->
+ * Calendra (elevated over rings) -> Echo (elevated over rings) -> Ignis ->
+ * Orbital Relay -> Medica -> Galactic Core.
+ * Every pass sweeps the sunlit three-quarter side while strictly clearing surfaces, rings, and the Black Hole tidal zone.
+ */
 export const CRUISE_WAYPOINTS: readonly [number, number, number][] = [
-  [12, 5.2, 22],
-  [26, 4.4, 8],
-  [29, 6.8, -14],
-  [11, 9.2, -31],
-  [-17, 7.0, -30],
-  [-32, 1.4, -7],
-  [-23, -1.2, 22],
-  [-4, 3.6, 26],
+  [3.5, 7.2, 13.2], // Galactic Core elevated panorama
+  [14.8, 5.0, 19.6], // EVA Station close portrait
+  [27.4, 0.0, 33.8], // Black Hole Anomaly grazing entry
+  [29.6, 1.6, 19.4], // Black Hole Anomaly grazing apex (~18.8u above tilted accretion disk)
+  [25.4, 4.4, -2.2], // Sugbo sunlit archipelago & clouds flyby
+  [19.4, 8.6, -19.8], // Volta Juno bands & Golden Megastorm flyby
+  [-1.6, 11.2, -28.0], // Calendra elevated sunlit ring-skim
+  [-23.6, 7.2, -16.8], // Echo elevated sunlit ring-skim
+  [-27.8, 0.2, 4.6], // Ignis three-quarter basalt craters & lava rift flyby
+  [-21.2, 6.6, 14.2], // Orbital Relay close beacon skim
+  [-11.8, -0.6, 22.0], // Medica emerald continents & ocean glint flyby
 ] as const
+
+/** Per-landmark Autopilot Cruise gaze-tracking and slow-down linger envelopes for all 10 elements */
+export const CRUISE_TOUR_STOPS: readonly CruiseFocusStop[] = STAR_LANDMARKS.map((lm) => ({
+  landmarkId: lm.id,
+  focusRange: lm.kind === "blackhole" ? 28.0 : lm.kind === "core" ? 24.0 : lm.orbitRadius * 2.15,
+  slowRange: lm.kind === "blackhole" ? 24.0 : lm.kind === "core" ? 20.0 : lm.orbitRadius * 1.55,
+  gazeStrength: lm.kind === "blackhole" ? 0.88 : lm.kind === "core" ? 0.72 : 0.84,
+}))
 
 export function getLandmarkById(id: string): StarLandmark | undefined {
   return STAR_LANDMARKS.find((l) => l.id === id)
