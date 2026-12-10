@@ -117,6 +117,17 @@ const surfaceFragment = /* glsl */ `
     return clamp((rawA - 0.50) / 0.50, 0.0, 1.0);
   }
 
+  // Analytical 3D micro-height field: ridged rock/terrain crags vs. longitude-stretched gas-giant wind filaments
+  float microHeight(vec3 q, int kind) {
+    if (kind == 0) {
+      vec3 gq = vec3(q.x * 16.0 + uTime * 0.04, q.y * 74.0, q.z * 16.0 - uTime * 0.03);
+      return noise3(gq) * 0.65 + noise3(gq * 2.1 + vec3(3.7, 1.9, 5.2)) * 0.35;
+    }
+    float m1 = 1.0 - abs(noise3(q * 44.0) * 2.0 - 1.0);
+    float m2 = 1.0 - abs(noise3(q * 96.0 + vec3(4.1, 1.9, 7.3)) * 2.0 - 1.0);
+    return m1 * m1 * 0.65 + m2 * 0.35;
+  }
+
   // Oren-Nayar rough diffuse approximation for realistic planetary limb darkening & soft terminators
   float orenNayar(vec3 N, vec3 L, vec3 V, float rough) {
     float ndl = max(dot(N, L), 0.0);
@@ -195,29 +206,37 @@ const surfaceFragment = /* glsl */ `
     float surfaceMask = uHasMask > 0.5 ? decodeMask(tex.a) * uTexBlend : 0.0;
     float cavityAo = mix(1.0, decodeMask(nrmSample.a), uTexBlend);
 
-    // High-frequency 3D micro-grain layered over 2K/1K baked maps so extreme close flybys stay razor-sharp
-    float micro1 = noise3(sp * 54.0 + vec3(uKind == 0 ? uTime * 0.06 : 0.0, 0.0, 0.0));
-    float micro2 = noise3(sp * 124.0 + vec3(4.1, 1.9, 7.3));
-    float micro = micro1 * 0.65 + micro2 * 0.35;
-
-    // Re-orthogonalize view-space spherical TBN and transform baked OpenGL +Y tangent normal
+    // Re-orthogonalize view-space spherical TBN and compute exact object-space tangent basis for 3D micro-relief
     vec3 Ngeom = normalize(vNormalV);
     vec3 Tv = normalize(vTangentV - Ngeom * dot(vTangentV, Ngeom));
     vec3 Bv = normalize(cross(Ngeom, Tv));
     float poleFade = 1.0 - smoothstep(0.955, 0.995, abs(sp.y));
 
+    vec3 tObj = vec3(sp.z, 0.0, -sp.x);
+    float tObjLen = length(tObj);
+    tObj = tObjLen > 1e-4 ? tObj / tObjLen : vec3(1.0, 0.0, 0.0);
+    vec3 bObj = normalize(cross(sp, tObj));
+
+    // True 3-tap 3D tangent-gradient micro-bump (strictly 0.0 on liquid oceans, craggy on land/basalt, fluid on gas)
+    const float microEps = 0.0038;
+    float micro = microHeight(sp, uKind);
+    float microT = microHeight(normalize(sp + tObj * microEps), uKind);
+    float microB = microHeight(normalize(sp + bObj * microEps), uKind);
+    vec2 microGrad = vec2(micro - microT, micro - microB) * 5.2;
+
     vec3 tN = nrmSample.rgb * 2.0 - 1.0;
-    // Perturb tangent normal subtly with 3D micro-grain (kept calm on mirror oceans!)
-    float grainK = uKind == 1 ? mix(0.10, 0.012, surfaceMask) : uKind == 2 ? mix(0.14, 0.02, surfaceMask) : 0.045;
-    tN.x += (micro1 - 0.5) * grainK;
-    tN.y += (micro2 - 0.5) * grainK;
+    float normalGain = uKind == 0 ? 1.15 : 1.25;
+    tN.xy *= normalGain;
+    float oceanFlat = uKind == 1 ? smoothstep(0.02, 0.18, surfaceMask) : 0.0;
+    float microK = uKind == 1 ? mix(0.42, 0.0, oceanFlat) : uKind == 2 ? mix(0.50, 0.03, surfaceMask) : 0.15;
+    tN.xy += microGrad * microK;
     tN = normalize(mix(vec3(0.0, 0.0, 1.0), tN, uTexBlend * poleFade));
     vec3 N = normalize(Tv * tN.x + Bv * tN.y + Ngeom * max(tN.z, 0.1));
 
     // Live subtle shearing atmospheric wisp veil on gas giants (zero texture stretching)
     if (uKind == 0) {
       vec3 wispCoord = vec3(sp.x * 2.2 + uTime * 0.018, sp.y * 14.0, sp.z * 2.2 - uTime * 0.012);
-      float wisp = smoothstep(0.56, 0.88, noise3(wispCoord + micro1 * 0.8));
+      float wisp = smoothstep(0.56, 0.88, noise3(wispCoord + micro * 0.8));
       baseAlbedo = mix(baseAlbedo, mix(baseAlbedo, uC, 0.45), wisp * 0.14 * uTexBlend);
     }
 
@@ -226,11 +245,11 @@ const surfaceFragment = /* glsl */ `
     float ndlSmooth = dot(Ngeom, L);
     float night = 1.0 - smoothstep(-0.14, 0.10, ndlSmooth);
 
-    // Physical per-archetype roughness derived from full-res mask + cavity AO + micro-grain
+    // Physical per-archetype roughness derived from full-res mask + cavity AO + micro-height
     float rough = 0.72;
     if (uKind == 1) {
-      // Mirror ocean glint (0.13), misty coastal terrain & mountains (0.64..0.88)
-      rough = mix(mix(0.86, 0.58, cavityAo) + (micro - 0.5) * 0.10, 0.13 + (micro2 - 0.5) * 0.03, surfaceMask);
+      // Mirror ocean glint (0.12), misty coastal terrain & mountains (0.64..0.88)
+      rough = mix(mix(0.86, 0.58, cavityAo) + (micro - 0.5) * 0.10, 0.12, surfaceMask);
     } else if (uKind == 2) {
       // Matte ash & craters (0.82) vs selective cooled volcanic obsidian plates (0.34)
       rough = mix(mix(0.84, 0.36, smoothstep(0.55, 0.92, cavityAo)), 0.94, surfaceMask);
@@ -251,13 +270,15 @@ const surfaceFragment = /* glsl */ `
       shadow *= 1.0 - cDens * 0.44 * smoothstep(-0.05, 0.35, ndlSmooth);
     }
 
-    // Physical Oren-Nayar diffuse + soft wrap grazing + cavity AO modulation
-    float diff = orenNayar(N, L, V, rough);
+    // Blended Lambertian + Oren-Nayar diffuse for crisp normal-mapped ridge & crater contrast
+    float lambert = max(dot(N, L), 0.0);
+    float diff = mix(lambert, orenNayar(N, L, V, rough), 0.38);
     float termSoft = smoothstep(-0.16, 0.12, ndlSmooth);
     float aoShade = mix(0.42, 1.0, cavityAo);
 
-    vec3 albedo = baseAlbedo * (0.94 + micro * 0.12);
-    vec3 col = albedo * (0.014 * aoShade + diff * termSoft * shadow * aoShade * 1.42);
+    float albedoMicro = mix(0.92 + micro * 0.16, 1.0, oceanFlat);
+    vec3 albedo = baseAlbedo * albedoMicro;
+    vec3 col = albedo * (0.014 * aoShade + diff * termSoft * shadow * aoShade * 1.44);
 
     // Physical GGX microfacet specular (sun glint on oceans, obsidian, polar frost)
     float specAmt = ggxSpec(N, L, V, rough) * termSoft * shadow;
@@ -279,17 +300,20 @@ const surfaceFragment = /* glsl */ `
       vec3 aurCol = mix(vec3(0.16, 0.92, 0.68), vec3(0.52, 0.36, 0.96), smoothstep(0.77, 0.88, abs(sp.y)));
       col += aurCol * aurBand * smoothstep(0.36, 0.90, aurWave) * (0.18 + 0.82 * night) * 0.42;
     } else if (uKind == 2) {
-      // Volcanic obsidian crust glint
-      col += vec3(1.0, 0.76, 0.58) * specAmt * (1.0 - surfaceMask) * 0.45;
+      // Subtle weathered basalt starlight fill + obsidian rim glint so impact craters read cleanly from any angle
+      col += albedo * (1.0 - surfaceMask) * 0.036 * aoShade;
+      col += vec3(1.0, 0.78, 0.60) * specAmt * (1.0 - surfaceMask) * 0.55;
 
       // Convective slow-pulsing incandescent blackbody magma veins (brightest on the dark hemisphere!)
       float pulse = 0.84 + 0.22 * sin(uTime * 1.45 + sp.x * 12.0 + sp.y * 8.0) * cos(uTime * 0.85 - sp.z * 10.0);
       vec3 blackbody = mix(vec3(0.65, 0.09, 0.01), vec3(1.0, 0.46, 0.08), smoothstep(0.15, 0.62, surfaceMask));
       blackbody = mix(blackbody, vec3(1.0, 0.92, 0.66), smoothstep(0.68, 0.98, surfaceMask));
       col += blackbody * pow(surfaceMask, 1.15) * (0.95 + 0.65 * night) * pulse * 1.85;
-      // Warm incandescent rim bounce onto neighboring dark basalt cliff edges
-      float rimBounce = smoothstep(0.02, 0.26, surfaceMask) * (1.0 - surfaceMask) * (1.0 - cavityAo);
-      col += vec3(0.85, 0.24, 0.04) * rimBounce * (0.45 + 0.55 * night) * 0.55;
+      // Normal-aware fiery magma rim-raking onto surrounding dark basalt crater walls & tectonic scarps
+      float slopeRim = clamp(length(tN.xy) * 1.4, 0.0, 1.0);
+      float rimBounce = smoothstep(0.015, 0.28, surfaceMask) * (1.0 - surfaceMask) * (0.45 + 0.55 * (1.0 - cavityAo));
+      float craterRake = (1.0 - surfaceMask) * slopeRim * (0.18 + 0.82 * smoothstep(0.0, 0.22, surfaceMask + (1.0 - cavityAo) * 0.22));
+      col += vec3(0.95, 0.28, 0.05) * (rimBounce * 0.65 + craterRake * 0.14) * (0.45 + 0.55 * night) * pulse;
     } else {
       // Soft atmospheric cloud-deck forward sheen
       col += mix(uAtmo, vec3(1.0), 0.5) * specAmt * 0.16;
@@ -343,19 +367,24 @@ const cloudFragment = /* glsl */ `
     vec2 uv1 = vec2(vUv.x + uTime * 0.0036, vUv.y) + par;
     vec2 uv2 = vec2(vUv.x + uTime * 0.0058 + 0.19, vUv.y) + par * 1.45;
 
+    vec3 L = normalize(uLight);
+    vec2 sunStep = vec2(dot(L, Tv), dot(L, Bv)) * 0.0022;
     vec3 c1 = texture2D(uMap, uv1).rgb;
+    vec3 cSun = texture2D(uMap, uv1 + sunStep).rgb;
     float cirrus = texture2D(uMap, uv2).g;
     float density = clamp(c1.r + cirrus * 0.52, 0.0, 1.0);
     if (density < 0.015) discard;
 
-    float ndl = dot(N, normalize(uLight));
+    float ndl = dot(N, L);
     float day = smoothstep(-0.14, 0.56, ndl);
     float term = smoothstep(-0.18, 0.04, ndl) * (1.0 - smoothstep(0.04, 0.30, ndl));
     float edge = 1.0 - max(dot(N, V), 0.0);
 
-    // Thick cumulus cloud tops brighten toward silver-white while thinner bases keep cool atmospheric depth
-    vec3 litCloud = mix(vec3(0.76, 0.84, 0.92), vec3(1.0, 0.99, 0.97), c1.b);
-    vec3 cCol = litCloud * (0.018 + day * 1.24) + mix(uAtmo, vec3(1.0, 0.52, 0.22), 0.58) * term * 0.48;
+    // 2-tap sun-tangent cumulus relief: crisp sunlit silver tops vs cool shaded undersides
+    float cloudRelief = clamp((c1.r - cSun.r) * 2.4 + 0.52, 0.0, 1.0);
+    float topLit = mix(0.76, 1.18, cloudRelief);
+    vec3 litCloud = mix(vec3(0.72, 0.81, 0.91), vec3(1.0, 0.99, 0.97), clamp(c1.b * 0.75 + cloudRelief * 0.35, 0.0, 1.0));
+    vec3 cCol = litCloud * topLit * (0.018 + day * 1.24) + mix(uAtmo, vec3(1.0, 0.52, 0.22), 0.58) * term * 0.46;
     float a = density * 0.84 * (0.16 + 0.84 * day) * (1.0 - edge * edge * 0.48) * uOpacity;
     gl_FragColor = vec4(cCol, a);
     #include <tonemapping_fragment>
