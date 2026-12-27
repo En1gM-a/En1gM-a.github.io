@@ -184,6 +184,9 @@ export default function App() {
         >
           <p>
             © {new Date().getFullYear()} {profile.name} <span className="text-faint">· Tool logos are trademarks of their owners</span>
+            {import.meta.env.PROD && import.meta.env.VITE_VISIT_URL && (
+              <span className="mt-1 block">Visit counts use local storage and approximate city and region from Cloudflare.</span>
+            )}
           </p>
           <a href="#home" onClick={backToOrbit} className="flex min-h-11 items-center gap-1.5 transition-colors hover:text-ink">
             Back to orbit <ArrowUp width={14} height={14} />

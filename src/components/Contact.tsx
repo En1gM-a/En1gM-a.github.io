@@ -8,12 +8,55 @@ import { galaxyBus } from "../three/bus"
 import { soundEngine } from "../audio/engine"
 import type { DioramaFinish, OutpostDiorama } from "../three/diorama"
 import { profile } from "../data/content"
+import { hiringDraft } from "../hiring"
 
 const FINISHES: { id: DioramaFinish; label: string }[] = [
   { id: "miniature", label: "Miniature" },
   { id: "blueprint", label: "Blueprint" },
   { id: "pixel", label: "Pixel" },
 ]
+
+function HiringForm() {
+  const input = "mt-1.5 block min-h-11 w-full rounded-xl border border-line bg-void/65 px-3 py-2 text-base text-ink focus:border-cyan"
+  return (
+    <details className="group mt-5 rounded-2xl border border-cyan/25 bg-cyan/5">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-5 text-sm font-semibold text-cyan [&::-webkit-details-marker]:hidden">
+        I’m hiring
+        <span aria-hidden className="text-xl font-normal group-open:rotate-45">+</span>
+      </summary>
+      <form
+        className="grid gap-4 px-5 pb-5 text-sm text-dim sm:grid-cols-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          window.location.href = hiringDraft(profile.email, new FormData(event.currentTarget))
+        }}
+      >
+        <label>
+          Your name
+          <input className={input} name="name" autoComplete="name" required pattern=".*\S.*" maxLength={60} />
+        </label>
+        <label>
+          Company
+          <input className={input} name="company" autoComplete="organization" required pattern=".*\S.*" maxLength={80} />
+        </label>
+        <label className="sm:col-span-2">
+          Open role
+          <input className={input} name="role" required pattern=".*\S.*" maxLength={100} />
+        </label>
+        <label className="sm:col-span-2">
+          Message (optional)
+          <textarea className={input} name="note" rows={3} maxLength={450} />
+        </label>
+        <p className="text-xs leading-relaxed sm:col-span-2">
+          Review and send the draft in your email app. If it doesn’t open, use Copy email above.
+        </p>
+        <button type="submit" className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-cyan px-5 font-semibold text-void hover:bg-ink sm:col-span-2 sm:justify-self-start">
+          <MailIcon /> Open email draft
+        </button>
+      </form>
+    </details>
+  )
+}
 
 export function Contact() {
   const [copied, setCopied] = useState(false)
@@ -154,6 +197,7 @@ export function Contact() {
                 </span>
                 <p className="font-mono text-[13px] break-all text-dim sm:hidden">{profile.email}</p>
               </div>
+              <HiringForm />
             </div>
 
             <div className="mt-8 flex flex-wrap gap-3 border-t border-line pt-6">

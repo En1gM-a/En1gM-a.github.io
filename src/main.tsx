@@ -6,8 +6,10 @@ import "@fontsource-variable/jetbrains-mono"
 import "./index.css"
 import App from "./App"
 import { startBoot } from "./boot"
+import { startVisitCounter } from "./visits"
 
 startBoot()
+if (import.meta.env.PROD) startVisitCounter(window, import.meta.env.VITE_VISIT_URL)
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
