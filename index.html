@@ -40,6 +40,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
+        justify-content: safe center;
+        overflow: hidden auto;
         padding: 24px 20px 64px;
         background: #030409;
         color: #eef2fa;
@@ -70,6 +72,7 @@
         position: relative;
         z-index: 1;
         display: flex;
+        flex-shrink: 0;
         flex-direction: column;
         align-items: center;
         width: min(440px, 92vw);
@@ -377,6 +380,34 @@
         color: #b4bdd6;
         font-family: inherit;
       }
+      .boot-privacy {
+        margin-top: 10px;
+        text-align: center;
+        color: #b4bdd6;
+        font: 400 12px/1.5 system-ui, sans-serif;
+      }
+      .boot-privacy label:not([hidden]) {
+        display: inline-block;
+        padding: 6px;
+        cursor: pointer;
+      }
+      .boot-privacy input {
+        accent-color: #67e8f9;
+        vertical-align: middle;
+        margin-right: 5px;
+      }
+      .boot-privacy a {
+        display: inline-block;
+        padding: 4px 8px;
+        color: #a5f3fc;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      @media (max-height: 660px) {
+        #boot { padding-block: 12px; }
+        .boot-stage { width: min(40vh, 76vw); }
+        .boot-name { display: none; }
+      }
       @media (max-width: 430px) {
         .boot-choices {
           grid-template-columns: 1fr;
@@ -452,7 +483,7 @@
     <noscript><style>#boot { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="boot">
+    <div id="boot" data-lenis-prevent>
       <div class="boot-shell">
         <p class="boot-tag" aria-hidden="true"><i class="boot-led"></i>Pad 39A &middot; Orbital Launch</p>
         <div class="boot-stage" aria-hidden="true">
@@ -503,6 +534,13 @@
             <p class="boot-hint">
               Press <kbd>Enter</kbd> for audio or <kbd>M</kbd> for silent &middot; Toggle anytime
             </p>
+            <div class="boot-privacy">
+              <label hidden>
+                <input id="visit-opt-in" type="checkbox" autocomplete="off" disabled />
+                Count this visit in Karl’s private report (optional). Cloudflare estimates my city, region and country from my IP.
+              </label>
+              <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy details</a>
+            </div>
           </div>
         </div>
       </div>
@@ -519,6 +557,7 @@
           <a style="color: #67e8f9" href="mailto:karladrianremultabensi@gmail.com">karladrianremultabensi@gmail.com</a> ·
           <a style="color: #67e8f9" href="https://github.com/En1gM-a">GitHub</a> ·
           <a style="color: #67e8f9" href="https://www.facebook.com/karladrian.bensi">Facebook</a>
+          · <a style="color: #67e8f9" href="/privacy.html">Privacy</a>
         </p>
       </main>
     </noscript>

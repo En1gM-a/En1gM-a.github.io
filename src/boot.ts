@@ -206,6 +206,7 @@ function armLaunchGate(el: HTMLElement) {
   const onClickSilent = () => choose(false)
   const onKey = (e: KeyboardEvent) => {
     if (launched || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.target instanceof Element && e.target.closest(".boot-privacy")) return
     const key = e.key.toLowerCase()
     if (key === "m" || key === "s") {
       e.preventDefault()

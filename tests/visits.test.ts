@@ -1,13 +1,24 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { startVisitCounter } from "../src/visits.ts"
 
 const endpoint = "https://visits.example.workers.dev/"
 
+test("the launch screen allows native scrolling to privacy controls while Lenis is paused", () => {
+  const html = readFileSync("index.html", "utf8")
+  const boot = html.match(/<div\b[^>]*id="boot"[^>]*>/)?.[0] ?? ""
+  assert.match(boot, /\bdata-lenis-prevent\b/)
+})
+
 function browser() {
   const requests: Request[] = []
   const storage = new Map<string, string>()
-  const document = Object.assign(new EventTarget(), { visibilityState: "visible" })
+  const choice = { checked: false, disabled: false, parentElement: { hidden: true } }
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    querySelector: (selector: string) => selector === "#visit-opt-in" ? choice : null,
+  })
   const page = Object.assign(new EventTarget(), {
     location: new URL("https://en1gm-a.github.io/?private=123#contact"),
     history: { replaceState() {} },
@@ -24,8 +35,43 @@ function browser() {
       return Promise.resolve(new Response())
     },
   })
-  return { page, requests, load: (url = endpoint) => startVisitCounter(page as unknown as Window, url) }
+  const prepare = (url = endpoint) => startVisitCounter(page as unknown as Window, url)
+  const load = (url = endpoint) => {
+    const launch = prepare(url)
+    choice.checked = true
+    launch?.()
+  }
+  return { page, requests, storage, choice, prepare, load }
 }
+
+test("browsing without opting in never sends a visit or writes a timestamp, even after a past consent", () => {
+  const { requests, storage, choice, prepare, load } = browser()
+  choice.checked = true
+  const launch = prepare()
+  assert.equal(requests.length, 0)
+  assert.equal(choice.checked, false)
+  assert.equal(choice.parentElement.hidden, false)
+  launch?.()
+  assert.equal(requests.length, 0)
+  assert.equal(storage.size, 0)
+  load()
+  assert.equal(requests.length, 1)
+  const next = prepare()
+  assert.equal(choice.checked, false)
+  next?.()
+  assert.equal(requests.length, 1)
+})
+
+test("unchecking before launch cancels the one-time count and an absent control fails closed", () => {
+  const { choice, prepare, requests, page } = browser()
+  const launch = prepare()
+  choice.checked = true
+  choice.checked = false
+  launch?.()
+  page.document.querySelector = () => null
+  prepare()?.()
+  assert.equal(requests.length, 0)
+})
 
 test("visits count without contact, omit identifiers and roll forward on refresh", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 })
@@ -49,7 +95,7 @@ test("visits count without contact, omit identifiers and roll forward on refresh
 })
 
 test("exclude this browser immediately and across visits until explicitly restored", () => {
-  const { page, requests, load } = browser()
+  const { page, requests, load, prepare, choice } = browser()
   page.location.hash = "#exclude-me"
   load()
   page.location.hash = ""
@@ -58,6 +104,9 @@ test("exclude this browser immediately and across visits until explicitly restor
   page.location.hash = "#count-me"
   load()
   page.location.hash = ""
+  prepare()?.()
+  assert.equal(choice.checked, false)
+  assert.equal(requests.length, 0)
   load()
   assert.equal(requests.length, 1)
 })

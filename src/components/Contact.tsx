@@ -48,7 +48,10 @@ function HiringForm() {
           <textarea className={input} name="note" rows={3} maxLength={450} />
         </label>
         <p className="text-xs leading-relaxed sm:col-span-2">
-          Review and send the draft in your email app. If it doesn’t open, use Copy email above.
+          This opens a draft in your email app. I only receive it if you send it. If it doesn’t open, use Copy email above.{" "}
+          <a href="/privacy.html" target="_blank" rel="noreferrer" className="text-cyan underline underline-offset-2">
+            Privacy details<span className="sr-only"> (opens in a new tab)</span>
+          </a>
         </p>
         <button type="submit" className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-cyan px-5 font-semibold text-void hover:bg-ink sm:col-span-2 sm:justify-self-start">
           <MailIcon /> Open email draft
